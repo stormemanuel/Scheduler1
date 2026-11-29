@@ -20,12 +20,12 @@ export function arrivalBlockReason(row:ArrivalRow,now=Date.now()){
  if(row.present)return 'Already checked in.';
  const start=Date.parse(row.start_at),end=Date.parse(row.end_at);
  if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start)return 'A valid start and end time are required.';
- if(now<start)return 'Call time has not started yet.';
  if(now>=end)return 'This shift has already ended.';
  if(!row.phone)return 'No phone number is saved.';
  return '';
 }
-export function arrivalEtaMessage(row:ArrivalRow,showName:string,senderName:string){
+export function arrivalEtaMessage(row:ArrivalRow,showName:string,senderName:string,now=Date.now()){
  const first=row.crew_name.trim().split(/\s+/)[0]||'there';
- return `Hello ${first}, it is your ${arrivalClockLabel(row.start_time)} call time for ${showName}, and you have not signed in at ${row.meetup}. What is your ETA?\n\nPlease respond ASAP. If we have not heard from you and you are more than 15 minutes late, you may be replaced.\n\nThank you.\n\nCoordinator: ${senderName||'Emanuel Labor Services'}\nEmanuel Labor Services`;
+ const timing=now<Date.parse(row.start_at)?"it's almost your":'it is your';
+ return `Hello ${first}, ${timing} ${arrivalClockLabel(row.start_time)} call time for ${showName}, and you have not signed in at ${row.meetup}. What is your ETA?\n\nPlease respond ASAP. If we have not heard from you and you are more than 15 minutes late, you may be replaced.\n\nThank you.\n\nCoordinator: ${senderName||'Emanuel Labor Services'}\nEmanuel Labor Services`;
 }

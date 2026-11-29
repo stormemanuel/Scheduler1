@@ -31,7 +31,7 @@ export async function POST(request:Request){
   });
   const previews=planned.map(row=>({...row,body:arrivalEtaMessage(row,roster.showName,roster.senderName)}));
   if(action==='preview')return NextResponse.json({ok:true,preview:previews,skipped:ids.size-previews.length});
-  if(!previews.length)return NextResponse.json({ok:true,queue:[],message:'No ETA messages queued: crew may have checked in, call time has not started, or the shift has ended.'});
+  if(!previews.length)return NextResponse.json({ok:true,queue:[],message:'No ETA messages queued: crew may have checked in, have no saved phone number, or the shift has ended.'});
   const existing=await admin.from('text_message_queue').select('id, reminder_key, status, sent_at').eq('show_id',showId).eq('message_type','custom').in('reminder_key',previews.map(row=>row.message_key));if(existing.error)throw Error(existing.error.message);
   const existingByKey=new Map((existing.data||[]).map(row=>[row.reminder_key,row]));const savedRows:unknown[]=[];
   for(const row of previews){
