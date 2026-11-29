@@ -6,7 +6,14 @@ import {arrivalClock,arrivalZonedTime,arrivalMessageKey,readArrivals,notesWithAr
 export class ArrivalAccessError extends Error {}
 type Admin=NonNullable<ReturnType<typeof createSupabaseAdminClient>>;
 export async function loadArrivalRoster(admin:Admin,showId:string,actorId:string){
- const profile=await admin.from('profiles').select('role, full_name, email, messaging_mode').eq('id',actorId).maybeSingle();if(profile.error)throw Error(profile.error.message);
+ let profile=await admin.from('profiles').select('role, full_name, email, messaging_mode').eq('id',actorId).maybeSingle();
+ // Messaging preferences can live in auth metadata on databases without the optional profile column.
+ if(profile.error&&/messaging_mode/i.test(profile.error.message)&&/does not exist|schema cache|could not find/i.test(profile.error.message)){
+  const legacy=await admin.from('profiles').select('role, full_name, email').eq('id',actorId).maybeSingle();
+  if(legacy.error)throw Error(legacy.error.message);
+  profile={...legacy,data:legacy.data?{...legacy.data,messaging_mode:null}:null};
+ }
+ if(profile.error)throw Error(profile.error.message);
  const role=String(profile.data?.role||'').toLowerCase(),owner=['owner','admin'].includes(role);
  if(!owner&&role!=='coordinator')throw new ArrivalAccessError('Only event coordinators and admins can manage arrivals.');
  const show=await admin.from('shows').select('id, name, notes, venue, event_location, rate_city, created_by, assigned_coordinator_user_id').eq('id',showId).maybeSingle();if(show.error)throw Error(show.error.message);if(!show.data)throw Error('Event not found.');
@@ -37,7 +44,9 @@ export async function loadArrivalRoster(admin:Admin,showId:string,actorId:string
   return [{assignment_id:assignment.id,crew_id:assignment.crew_id,crew_name:String(crew.name||'Crew member'),phone:String(crew.phone||''),labor_date:date,start_time:start,end_time:end,start_at:start?arrivalZonedTime(date,start,timezone):'',end_at:end?arrivalZonedTime(endDate,end,timezone):'',area:areaDisplayLabel(call.area,booth),meetup,present:Boolean(mark?.present),marked_at:mark?.marked_at||'',message_key:arrivalMessageKey(assignment.id,date,start)}];
  });
  rows.sort((a,b)=>a.labor_date.localeCompare(b.labor_date)||a.start_time.localeCompare(b.start_time)||a.area.localeCompare(b.area)||a.crew_name.localeCompare(b.crew_name));
- const mode=automation.data?.sending_method==='resend_email'||automation.data?.shortcut_token==='__resend_email__'?'resend_email':profile.data?.messaging_mode==='android_messages'||automation.data?.sending_method==='android_messages'?'android_messages':'apple_shortcut';
+ let messagingMode=String(profile.data?.messaging_mode||'');
+ if(!messagingMode){const lookup=await admin.auth.admin.getUserById(actorId);if(lookup.error)throw Error(lookup.error.message);messagingMode=String(lookup.data.user?.user_metadata?.els_messaging_mode||'');}
+ const mode=automation.data?.sending_method==='resend_email'||automation.data?.shortcut_token==='__resend_email__'?'resend_email':messagingMode==='android_messages'||automation.data?.sending_method==='android_messages'?'android_messages':'apple_shortcut';
  return {rows,timezone,showName:String(event.name||'this event'),senderName:String(profile.data?.full_name||profile.data?.email||'Emanuel Labor Services'),senderEmail:String(profile.data?.email||''),deliveryMode:mode as 'resend_email'|'android_messages'|'apple_shortcut',calls,assignments};
 }
 export async function markArrival(admin:Admin,showId:string,actorId:string,assignmentId:string,present:boolean,initial?:Awaited<ReturnType<typeof loadArrivalRoster>>){
