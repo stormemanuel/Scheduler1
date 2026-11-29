@@ -24,8 +24,12 @@ export function arrivalBlockReason(row:ArrivalRow,now=Date.now()){
  if(!row.phone)return 'No phone number is saved.';
  return '';
 }
+export function arrivalMeetup(value?:string|null){
+ const meetup=String(value||'').trim();
+ return !meetup||/^(?:Confirm the meeting point at this work location with your coordinator|Confirm with coordinator|the meet-up location \(confirm with your coordinator\))\.?$/i.test(meetup)?'the meet-up location':meetup;
+}
 export function arrivalEtaMessage(row:ArrivalRow,showName:string,senderName:string,now=Date.now()){
  const first=row.crew_name.trim().split(/\s+/)[0]||'there';
  const timing=now<Date.parse(row.start_at)?"it's almost your":'it is your';
- return `Hello ${first}, ${timing} ${arrivalClockLabel(row.start_time)} call time for ${showName}, and you have not signed in at ${row.meetup}. What is your ETA?\n\nPlease respond ASAP. If we have not heard from you and you are more than 15 minutes late, you may be replaced.\n\nThank you.\n\nCoordinator: ${senderName||'Emanuel Labor Services'}\nEmanuel Labor Services`;
+ return `Hello ${first}, ${timing} ${arrivalClockLabel(row.start_time)} call time for ${showName}, and you have not signed in at ${arrivalMeetup(row.meetup)}. What is your ETA?\n\nPlease respond ASAP. If we have not heard from you and you are more than 15 minutes late, you may be replaced.\n\nThank you.\n\nCoordinator: ${senderName||'Emanuel Labor Services'}\nEmanuel Labor Services`;
 }

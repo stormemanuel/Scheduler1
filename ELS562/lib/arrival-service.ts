@@ -2,7 +2,7 @@ import type {createSupabaseAdminClient} from '@/lib/supabase-server';
 import {areaDisplayLabel} from '@/lib/area-display';
 import {workMeetup} from '@/lib/schedule-locations';
 import {availabilityAssignmentActive} from '@/lib/availability-conflicts';
-import {arrivalClock,arrivalZonedTime,arrivalMessageKey,readArrivals,notesWithArrivals,type ArrivalRow} from '@/lib/arrival-checklist';
+import {arrivalMeetup,arrivalClock,arrivalZonedTime,arrivalMessageKey,readArrivals,notesWithArrivals,type ArrivalRow} from '@/lib/arrival-checklist';
 export class ArrivalAccessError extends Error {}
 type Admin=NonNullable<ReturnType<typeof createSupabaseAdminClient>>;
 export async function loadArrivalRoster(admin:Admin,showId:string,actorId:string){
@@ -39,7 +39,7 @@ export async function loadArrivalRoster(admin:Admin,showId:string,actorId:string
   let endDate=date;if(start&&end&&end<=start){const next=new Date(`${date}T12:00:00Z`);next.setUTCDate(next.getUTCDate()+1);endDate=next.toISOString().slice(0,10);}
   const booth=String(call.notes||'').match(/\[\[ELS_BOOTH_NUMBER:([^\]]+)\]\]/i)?.[1]?.trim()||String(call.area||'').match(/\bBooth\s*:?\s*([A-Z0-9-]+)/i)?.[1]||'';
   const boothMeetup=String(call.notes||'').includes('[[ELS_MEET_AT_BOOTH]]')?[String(call.area||'').replace(/\bRO\s*\d+(?:\.\d+)*\b/gi,'').trim(),booth&&!/^TBD$/i.test(booth)?`Booth ${booth}`:''].filter(Boolean).join(' '):'';
-  const meetup=workMeetup(event,call,meta.meet_up_location||'the meet-up location (confirm with your coordinator)',boothMeetup);
+  const meetup=arrivalMeetup(workMeetup(event,call,meta.meet_up_location||'the meet-up location',boothMeetup));
   const mark=readArrivals(call.notes).find(m=>m.assignment_id===assignment.id&&m.crew_id===assignment.crew_id&&m.labor_date===date&&m.start_time===start);
   return [{assignment_id:assignment.id,crew_id:assignment.crew_id,crew_name:String(crew.name||'Crew member'),phone:String(crew.phone||''),labor_date:date,start_time:start,end_time:end,start_at:start?arrivalZonedTime(date,start,timezone):'',end_at:end?arrivalZonedTime(endDate,end,timezone):'',area:areaDisplayLabel(call.area,booth),meetup,present:Boolean(mark?.present),marked_at:mark?.marked_at||'',message_key:arrivalMessageKey(assignment.id,date,start)}];
  });
