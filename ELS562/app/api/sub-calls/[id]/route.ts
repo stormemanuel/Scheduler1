@@ -1,3 +1,4 @@
+import { notesWithArrivals, readArrivals } from "@/lib/arrival-checklist";
 import { notesWithBookingHolds, readBookingHolds } from "@/lib/booking-holds";
 import { NextResponse } from "next/server";
 import { createSupabaseAdminClient, createSupabaseServerClient, findCrewAssignmentConflict, invalidateShowScheduleStatus, recordRemovedAssignmentsAndCancelQueue } from "@/lib/supabase-server";
@@ -346,7 +347,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     start_time: startTime,
     end_time: endTime,
     crew_needed: Math.max(1, Number(body.crew_needed || 1)),
-    notes: notesWithBookingHolds(notesWithBoothNumberMarker(notesWithSubCallReferenceMarker(String(body.notes || '').trim(), String(body.sub_call_reference_number || '').trim()), String(body.booth_number || '').trim()), readBookingHolds(existingSubCall?.notes)),
+    notes: notesWithArrivals(notesWithBookingHolds(notesWithBoothNumberMarker(notesWithSubCallReferenceMarker(String(body.notes || '').trim(), String(body.sub_call_reference_number || '').trim()), String(body.booth_number || '').trim()), readBookingHolds(existingSubCall?.notes)), readArrivals(existingSubCall?.notes)),
     sort_order: Math.max(0, Number(body.sort_order || 0)),
     day_type: savedDayTypeForTimes(body.day_type, startTime, endTime, oneHourWalkaway),
     one_hour_walkaway: oneHourWalkaway,

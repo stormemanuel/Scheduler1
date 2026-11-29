@@ -1,3 +1,4 @@
+import { revalidateArrivalQueue, validateArrivalQueueRows, isArrivalEta, type ArrivalQueueRow } from "@/lib/arrival-queue";
 import { areaDisplayLabel, scheduleAreaSummary } from "@/lib/area-display";
 import { reminderSendBlockReason } from "@/lib/reminder-safety";
 import { availabilityDateRange, broadAvailabilityRate, broadAvailabilityMessage, broadAvailabilityEventLabel } from "@/lib/broad-availability";
@@ -2591,6 +2592,7 @@ export async function revalidateActiveEventMessageQueue(
   showIds: string[] = [],
   options: { senderUserId?: string; dueOnly?: boolean } = {},
 ) {
+  await revalidateArrivalQueue(admin, showIds, options);
   const cleanShowIds = [...new Set(showIds.map(safeText).filter(Boolean))];
   let queueQuery = admin
     .from("text_message_queue")
@@ -2824,6 +2826,11 @@ async function processDueServerMessages(
     if (claim.error) throw new Error(claim.error.message);
     if (!claim.data) continue;
     const claimed = claim.data as QueueRow;
+    if (isArrivalEta(claimed)) {
+      const valid = await validateArrivalQueueRows(admin, [claimed as unknown as ArrivalQueueRow]);
+      if (!valid.length) continue;
+      Object.assign(claimed, valid[0]);
+    }
 
     try {
       if (!safeText(claimed.body)) throw new Error("Missing message body.");
@@ -3145,6 +3152,7 @@ export async function POST(request: Request) {
       if (!showId) return NextResponse.json({ message: "show_id is required." }, { status: 400 });
       await repairLegacyRowsMatchingSignedInSender(admin, showId, auth.user);
       await repairActiveScheduleQueueBoothLines(admin, [showId]);
+      await revalidateArrivalQueue(admin, [showId]);
       const { data, error } = await admin
         .from("text_message_queue")
         .select("id, show_id, crew_id, crew_name, phone, message_type, reminder_key, scheduled_for, status, body, sent_at, error, created_at, queued_by_user_id, queued_by_email, queued_by_name")

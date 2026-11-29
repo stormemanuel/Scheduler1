@@ -1,5 +1,7 @@
 "use client";
 
+import { stripArrivals } from "@/lib/arrival-checklist";
+import { ArrivalChecklistPanel } from "@/lib/ui/arrival-checklist-panel";
 import { readCallNext, stripCallNext } from "@/lib/call-next";
 import { CallNextPanel } from "@/lib/ui/call-next-panel";
 import { activeBookingHolds, stripBookingHolds, type BookingHold } from "@/lib/booking-holds";
@@ -12,7 +14,7 @@ import { compactScheduleNotes } from "@/lib/schedule-notes";
 import { workLocation, workLocationLine, scheduleLocationSummary, workMeetup, normalizeScheduleLocationGreeting, normalizeReminderLocationGreeting, formatReminderDetails } from "@/lib/schedule-locations";
 import { formatCancellationMessage } from "@/lib/cancellation-message";
 
-import { Component, Fragment, useDeferredValue, useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
+import { Component, Fragment, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
 import { availabilityInterval, availabilityOverlaps } from "@/lib/availability-conflicts";
 import { createPortal } from "react-dom";
 import type { Route } from "next";
@@ -2824,7 +2826,7 @@ function callMeetAtBooth(call: Pick<SubCallRecord, "notes"> | { notes?: string |
 }
 
 function visibleSubCallNotes(notes: string | null | undefined) {
-  return stripBookingHolds(stripBoothNumberMarker(stripSubCallReferenceMarker(stripMeetAtBoothMarker(notes))));
+  return stripArrivals(stripBookingHolds(stripBoothNumberMarker(stripSubCallReferenceMarker(stripMeetAtBoothMarker(notes)))));
 }
 
 function callBoothMeetupLocation(call: Pick<SubCallRecord, "area" | "location" | "notes" | "booth_number" | "sub_call_reference_number"> | { area?: string | null; location?: string | null; notes?: string | null; booth_number?: string | null; sub_call_reference_number?: string | null }) {
@@ -3384,6 +3386,10 @@ function EventsClientInner({
   const [coordinatorIncidentDrafts, setCoordinatorIncidentDrafts] = useState<Record<string, CoordinatorIncidentDraft>>({});
   const [textAutomationSettings, setTextAutomationSettings] = useState(initialTextAutomationSettings);
   const [textMessageQueue, setTextMessageQueue] = useState(initialTextMessageQueue);
+  const handleArrivalUpdate = useCallback((call: {id:string;notes:string|null}|null, queue: TextMessageQueueRecord[]) => {
+    if (call) setSubCalls(current => current.map(item => item.id === call.id ? {...item,notes:call.notes || ""} : item));
+    if (queue.length) setTextMessageQueue(current => mergeById(current,queue));
+  }, []);
   const [cancellationNotices, setCancellationNotices] = useState<RemovedCrewAssignmentRecord[]>([]);
   const [selectedCancellationNoticeKeys, setSelectedCancellationNoticeKeys] = useState<string[]>([]);
   const [cancellationNoticeMessages, setCancellationNoticeMessages] = useState<Record<string, string>>({});
@@ -12588,6 +12594,8 @@ function EventsClientInner({
             </label>
           </div>
 
+          {canManageCallNext ? <ArrivalChecklistPanel key={selectedShow.id} showId={selectedShow.id} onUpdate={handleArrivalUpdate} /> : null}
+
           <div className="card compact accent-card" style={{ marginTop: 14 }}>
             <div className="row" style={{ alignItems: "flex-start" }}>
               <div>
@@ -13793,8 +13801,12 @@ function EventsClientInner({
                     )}
                     <div className="toolbar" style={{ marginTop: 8 }}>
                       <button type="button" className="ghost" onClick={() => void copyText(row.body || "", `${row.crew_name || "Crew"} text`)}>Copy body</button>
-                      {safeText(row.delivery_mode) !== "resend_email" ? <button type="button" className="ghost" onClick={() => {
-                        const href = smsBodyHref(row.phone, row.body) || smsHref(row.phone);
+                      {safeText(row.delivery_mode) !== "resend_email" ? <button type="button" className="ghost" onClick={async () => {
+                        let currentRow = row;
+                        if (String(row.reminder_key || "").startsWith("arrival_eta_")) {
+                          try { const data = await request("/api/events/arrivals", "POST", {action:"validate_queue",show_id:row.show_id,id:row.id}); if (!data.queue?.length) return; currentRow = data.queue[0]; mergeQueuedTexts(data.queue); } catch { return; }
+                        }
+                        const href = smsBodyHref(currentRow.phone, currentRow.body) || smsHref(currentRow.phone);
                         if (!href) {
                           setMsg({ kind: "error", text: "This crew member does not have a phone number." });
                           return;

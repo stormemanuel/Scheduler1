@@ -1,3 +1,4 @@
+import { validateArrivalQueueRows } from "@/lib/arrival-queue";
 import { reminderSendBlockReason } from "@/lib/reminder-safety";
 import { NextResponse } from "next/server";
 import { randomUUID } from "crypto";
@@ -532,6 +533,7 @@ async function filterValidEventQueueRows(
   admin: NonNullable<ReturnType<typeof createSupabaseAdminClient>>,
   rows: QueueRow[],
 ) {
+  rows = await validateArrivalQueueRows(admin, rows);
   const reminderRows = rows.filter(isReminderQueueRow);
   if (!reminderRows.length) return rows;
 
