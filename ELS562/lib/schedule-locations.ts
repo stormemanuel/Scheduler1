@@ -45,6 +45,11 @@ export function normalizeReminderLocationGreeting(template: string) {
 }
 
 export function formatReminderDetails(value: string) {
+  // Structured arrival reminders already contain their tools and confirmation footer.
+  if (/^★ IMPORTANT NOTES$/m.test(value)) return value
+    .replace(/^(?:Call|Your Shift):[ \t]*(?:\n[ \t]*)*/gim, "Your Shift: ")
+    .replace(/\n[ \t]*(Location:)/gi, "\n\n$1")
+    .replace(/\n{3,}/g, "\n\n").trim();
   let text = value
     .replace(/^(?:Call|Your Shift):[ \t]*(?:\n[ \t]*)*/gim, "Your Shift: ")
     .replace(/\n[ \t]*((?:Location|Meet-up|Area|Your assigned area):)/gi, "\n\n$1")
