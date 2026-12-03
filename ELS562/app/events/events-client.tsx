@@ -3589,6 +3589,7 @@ function EventsClientInner({
   const [coordinatorSheetImporting, setCoordinatorSheetImporting] = useState(false);
   const coordinatorSheetInputRef = useRef<HTMLInputElement | null>(null);
   const [signInSheetModalOpen, setSignInSheetModalOpen] = useState(false);
+  const [signInSheetSpaces, setSignInSheetSpaces] = useState(30);
   const [signInSheetDateId, setSignInSheetDateId] = useState("");
 
   const [importMode, setImportMode] = useState<ImportMode>("create");
@@ -9459,7 +9460,7 @@ function EventsClientInner({
 
   function buildSignInSheetPage(params: { day?: LaborDayRecord; blankDate?: boolean }) {
     if (!selectedShow) return "";
-    const rowCount = params.blankDate ? 30 : Math.max(20, signInSheetScheduledCountForDay(params.day?.id || "") + 5);
+    const rowCount = signInSheetSpaces;
     const dateText = params.blankDate ? `<span class="write-line date-line"></span>` : signInSheetHtmlEscape(params.day ? formatFullDate(params.day.labor_date) : "");
     const identifierDate = params.blankDate ? "Blank Date" : (params.day ? formatFullDate(params.day.labor_date) : "");
     return `
@@ -9592,7 +9593,7 @@ function EventsClientInner({
     const sheets = (options?.blankDate ? [undefined] : days).map(day => ({
       clientEvent: signInSheetClientEventLabel(), date: day ? formatFullDate(day.labor_date) : "",
       location: signInSheetLocationLabel(), crewLead: signInSheetCrewLeadLabel(day?.id), projectManager: signInSheetProjectManagerLabel(),
-      rowCount: options?.blankDate ? 30 : Math.max(20, signInSheetScheduledCountForDay(day?.id || "") + 5),
+      rowCount: signInSheetSpaces,
     }));
     try {
       await exportDocumentPdfFile({ title: "Emanuel Labor Services - Sign In / Sign Out Sheet", sections: [] }, filename, {
@@ -15879,6 +15880,12 @@ function EventsClientInner({
           </div>
 
           <div className="grid" style={{ gap: 12, marginTop: 14 }}>
+            <label className="field">
+              <span>Spaces to sign in per date</span>
+              <select aria-label="Spaces to sign in per date" value={signInSheetSpaces} onChange={(event) => setSignInSheetSpaces(Number(event.target.value))}>
+                {[30, 60, 90, 110].map((spaces) => <option key={spaces} value={spaces}>{spaces} spaces</option>)}
+              </select>
+            </label>
             <div>
               <h4 style={{ margin: "0 0 8px" }}>Existing Labor Dates</h4>
               {visibleLaborDays.length ? (
