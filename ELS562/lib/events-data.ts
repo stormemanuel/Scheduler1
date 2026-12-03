@@ -666,15 +666,17 @@ export async function getEventsPageData(options: { search?: string; selectedShow
         .order("submitted_at", { ascending: false })
     : emptyResult;
 
+  // These records also populate queue cards, including schedules outside the 150-row recent window.
+  // Return full details so an event refresh never inserts status-only cards.
   const scheduleTextStatusRes = visibleShowIdList.length
     ? await supabase
         .from("text_message_queue")
-        .select("id, show_id, crew_id, message_type, reminder_key, scheduled_for, status, sent_at, created_at")
+        .select("id, show_id, crew_id, crew_name, phone, message_type, reminder_key, scheduled_for, status, body, sent_at, error, created_at, queued_by_user_id, queued_by_email, queued_by_name" + (missingQueueDeliveryColumns(textQueueRes.error?.message) ? "" : ", delivery_mode, opened_in_messages_at"))
         .in("show_id", visibleShowIdList)
         .in("status", ["scheduled", "queued", "waiting", "due_now", "sending", "sent"])
         .or("message_type.eq.schedule,reminder_key.eq.7_day,reminder_key.like.manual_7_day%")
         .order("scheduled_for", { ascending: false })
-        .limit(5000)
+        .limit(5000) as { data: unknown[] | null; error: { message: string } | null }
     : emptyResult;
 
   const coordinatorChecklistsRes = visibleShowIdList.length
@@ -945,10 +947,8 @@ export async function getEventsPageData(options: { search?: string; selectedShow
 
   const rawTextMessageRows = (() => {
     if (textQueueMissing) return [];
-    // Keep the full queue row authoritative for fields such as crew_name, phone, body,
-    // and queued_by_* while allowing the lightweight schedule-status query to refresh
-    // status/timing fields. Previously the partial status row replaced the full row by ID,
-    // which made queue cards lose their body/sender after the event-detail refresh.
+    // Merge recent messages with the full schedule history by ID. Both queries must
+    // supply complete cards: many schedules fall outside the recent 150-row window.
     const byId = new Map<string, Record<string, unknown>>();
     for (const row of (textQueueResFinal.data ?? [])) {
       const id = String((row as { id?: string | null }).id || "");

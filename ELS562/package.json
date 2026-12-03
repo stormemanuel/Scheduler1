@@ -40,7 +40,8 @@
     "test:coordinator-order-preview": "node tests/coordinator-order-preview.cjs",
     "test:payroll-financials": "node tests/payroll-financials.cjs",
     "test:arrivals": "node tests/arrivals.cjs",
-    "test:arrivals-browser": "node tests/arrivals-browser.cjs"
+    "test:arrivals-browser": "node tests/arrivals-browser.cjs",
+    "test:queue-refresh": "node tests/queue-refresh.cjs"
   },
   "dependencies": {
     "@supabase/ssr": "0.5.2",
