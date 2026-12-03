@@ -3,6 +3,7 @@ const root=path.resolve(__dirname,'..');
 const js=source=>ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
 const exportsObject={};vm.runInNewContext(js(fs.readFileSync(path.join(root,'lib/schedule-locations.ts'),'utf8')),{exports:exportsObject});
 vm.runInNewContext(js(fs.readFileSync(path.join(root,'lib/area-display.ts'),'utf8')),{exports:exportsObject});
+vm.runInNewContext(js(fs.readFileSync(path.join(root,'lib/work-location-leads.ts'),'utf8')),{exports:exportsObject,require:()=>exportsObject});
 const locations=exportsObject;
 const notesExports={};vm.runInNewContext(js(fs.readFileSync(path.join(root,'lib/schedule-notes.ts'),'utf8')),{exports:notesExports});
 const source=fs.readFileSync(path.join(root,'app/api/text-automation/route.ts'),'utf8');

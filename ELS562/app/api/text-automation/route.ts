@@ -1,3 +1,4 @@
+import {locationCrewLeadSection,locationCrewLeadSummary} from '@/lib/work-location-leads';
 import { revalidateArrivalQueue, validateArrivalQueueRows, isArrivalEta, type ArrivalQueueRow } from "@/lib/arrival-queue";
 import { areaDisplayLabel, scheduleAreaSummary } from "@/lib/area-display";
 import { reminderSendBlockReason } from "@/lib/reminder-safety";
@@ -774,7 +775,11 @@ function cleanReminderBody(value: string) {
 }
 
 function applyReminderTemplate(template: string, values: Record<string, string>) {
-  return cleanReminderBody(applyTemplate(template, values));
+  let body = applyTemplate(template, values);
+  if (values.crew_lead_section && !template.includes("{crew_lead_section}")) {
+    body = /Coordinator:/i.test(body) ? body.replace(/(?:\n\s*)*Coordinator:/i, `\n\n${values.crew_lead_section}\n\nCoordinator:`) : `${body}\n\n${values.crew_lead_section}`;
+  }
+  return cleanReminderBody(body);
 }
 
 function enforceAvailabilityRate(body: string, expectedRate: string) {
@@ -884,7 +889,7 @@ const updatedScheduleNotice = "*****UPDATED SCHEDULE PLEASE CONFIRM CHANGES*****
 const scheduleLateHourlyDisclaimer = "If anyone is 15 minutes late or more, that shift will be paid hourly.";
 const onSiteReplacementSummary = "On-site Replacement: You must be onsite and at the listed meet-up location on time, ready to work. If you are not used, you will receive a flat $50 show-up payment. If you are used to replace a scheduled crew member, the $50 show-up payment is waived and you will be paid the rate for the shift and position you work.";
 const defaultScheduleTemplate = compactScheduleNotes(`Hi {first_name} – {show_name}\n\n{location}\n\nMeet-up Location: {meet_up_location}\n\nPosition: {position}\n{area_line}\nRate: {rate}\n{po_line}\n\nSchedule:\n{schedule}\n\n{replacement_summary}\n\n${scheduleDateDisclaimer}\n\n${scheduleLateHourlyDisclaimer}\n\nAttire: Black polo, black pants, and black shoes. Please arrive clean, well-groomed, and professionally presented.\n\nCoordinator: {coordinator_name}\nEmanuel Labor Services\n\n{project_manager_line}\n\n{crew_lead_line}\n\nPlease confirm.`);
-const defaultReminderTemplate = "Hi {first_name}, quick confirmation for {show_name}.\n\n{next_call_sentence}\n\n{meet_up_section}\n\n{booth_line}\n\nPlease bring a screwdriver and crescent wrench.\n\nPlease reply confirmed.\n\nCoordinator: {coordinator_name}\nEmanuel Labor Services";
+const defaultReminderTemplate = "Hi {first_name}, quick confirmation for {show_name}.\n\n{next_call_sentence}\n\n{meet_up_section}\n\n{booth_line}\n\nPlease bring a screwdriver and crescent wrench.\n\nPlease reply confirmed.\n\n{crew_lead_section}\n\nCoordinator: {coordinator_name}\nEmanuel Labor Services";
 const defaultDayOfReminderTemplate = arrivalReminderTemplate;
 const defaultDailyAfterFirstDayTemplate = arrivalReminderTemplate;
 
@@ -1038,9 +1043,9 @@ function nextScheduleByCrew(show: ShowRow, days: LaborDayRow[], calls: SubCallRo
     const leadCrew = leadAssignment ? crewById.get(leadAssignment.crew_id) : null;
     const crewLeadName = safeText(meta.crew_lead_name) || safeText(leadCrew?.name);
     const crewLeadPhone = safeText(meta.crew_lead_phone) || safeText(leadCrew?.phone);
-    const crewLeadLine = crewLeadName
+    const crewLeadLine = (meta.location_crew_leads ? locationCrewLeadSummary(show,sortedLines.map(line=>line.workLocation),meta) : "") || (crewLeadName
       ? [`Crew Lead: ${crewLeadName}`, crewLeadPhone ? `Phone: ${crewLeadPhone}` : ""].join("\n")
-      : "";
+      : "");
     const projectManagerPhone = safeText(projectManagerContact?.cell_phone) || safeText(projectManagerContact?.phone);
     const includeProjectManager = (meta as Record<string, unknown>).include_project_manager === true || safeText(meta.include_project_manager).toLowerCase() === "true";
     const projectManagerLine = includeProjectManager && safeText(projectManagerContact?.name)
@@ -1282,6 +1287,7 @@ function valuesForSpecificCall(
     booth_line: areaLabel ? `Area: ${areaLabel}` : "",
     meet_up_section: meetUpLocation ? `Meet-up: ${meetUpLocation}` : "",
     meet_up_location: meetUpLocation,
+    crew_lead_section: locationCrewLeadSection(show,row.call,parseEventMeta(show.notes)),
     meet_up_sentence: meetUpLocation ? ` Meet-up Location: ${meetUpLocation}.` : "",
     venue: workLocation(show, row.call),
     location: workLocation(show, row.call),

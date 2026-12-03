@@ -1,5 +1,7 @@
 "use client";
 
+import {highlightCrewCallTimes} from '@/lib/crew-call-highlights';
+import {readLocationLeads,locationLeadKey,locationCrewLeadSummary} from '@/lib/work-location-leads';
 import { stripArrivals } from "@/lib/arrival-checklist";
 import { ArrivalChecklistPanel } from "@/lib/ui/arrival-checklist-panel";
 import { readCallNext, stripCallNext } from "@/lib/call-next";
@@ -1022,6 +1024,7 @@ const emptyShow = {
   meet_up_location: "",
   crew_lead_name: "",
   crew_lead_phone: "",
+  location_crew_leads: "",
   default_hourly_rate: "",
   coordinator_name: "Storm Leigh",
   coordinator_phone: "504-657-6618",
@@ -2650,6 +2653,7 @@ type EventMessageMeta = {
   meet_up_location: string;
   crew_lead_name: string;
   crew_lead_phone: string;
+  location_crew_leads: string;
   default_hourly_rate: string;
   coordinator_name: string;
   coordinator_phone: string;
@@ -2664,6 +2668,7 @@ const defaultEventMessageMeta: EventMessageMeta = {
   meet_up_location: "",
   crew_lead_name: "",
   crew_lead_phone: "",
+  location_crew_leads: "",
   default_hourly_rate: "",
   coordinator_name: "Storm Leigh",
   coordinator_phone: "504-657-6618",
@@ -2729,6 +2734,7 @@ function composeShowNotes(displayNotes: string, meta: EventMessageMeta) {
     meet_up_location: safeText(meta.meet_up_location),
     crew_lead_name: safeText(meta.crew_lead_name),
     crew_lead_phone: safeText(meta.crew_lead_phone),
+    location_crew_leads: safeText(meta.location_crew_leads),
     default_hourly_rate: safeText(meta.default_hourly_rate).replace(/[^0-9.]/g, ""),
     coordinator_name: safeText(meta.coordinator_name) || "Storm Leigh",
     coordinator_phone: safeText(meta.coordinator_phone) || "504-657-6618",
@@ -3589,6 +3595,7 @@ function EventsClientInner({
   const [coordinatorSheetImporting, setCoordinatorSheetImporting] = useState(false);
   const coordinatorSheetInputRef = useRef<HTMLInputElement | null>(null);
   const [signInSheetModalOpen, setSignInSheetModalOpen] = useState(false);
+  const [crewListHighlighted, setCrewListHighlighted] = useState(false);
   const [signInSheetSpaces, setSignInSheetSpaces] = useState(30);
   const [signInSheetDateId, setSignInSheetDateId] = useState("");
 
@@ -5412,11 +5419,11 @@ function EventsClientInner({
           : "";
         const leadCall = scheduleDisplayCalls.find(({ call }) => normalize(call.role_name).includes("crew lead") || normalize(call.role_name) === "lead");
         const leadAssignment = leadCall?.callAssignments[0];
-        const reportTo = meta.crew_lead_name
+        const reportTo = (meta.location_crew_leads ? locationCrewLeadSummary(selectedShow,sortedCalls.map(({show,call})=>workLocation(show,call)),meta) : "") || (meta.crew_lead_name
           ? `Crew Lead: ${meta.crew_lead_name}${meta.crew_lead_phone ? `\nPhone: ${formatPhone(meta.crew_lead_phone)}` : ""}`
           : leadAssignment?.crew
             ? `Crew Lead: ${leadAssignment.crew.name}\nPhone: ${formatPhone(leadAssignment.crew.phone) || "____________________"}`
-            : "";
+            : "");
 
         const text = compactScheduleNotes([
           scheduleHeader,
@@ -9370,7 +9377,7 @@ function EventsClientInner({
 
     if (coordinatorUserId && !sections.length) return null;
 
-    return {
+    const document: ExportDocument = {
       layout: "call-sheet",
       pdfOrientation: "portrait",
       title: "Emanuel Labor Services Labor Call List",
@@ -9386,6 +9393,7 @@ function EventsClientInner({
       ],
       sections,
     };
+    return crewListHighlighted ? highlightCrewCallTimes(document) : document;
   }
 
   function signInSheetHtmlEscape(value: unknown) {
@@ -11513,6 +11521,7 @@ function EventsClientInner({
         meet_up_location: showForm.meet_up_location,
         crew_lead_name: showForm.crew_lead_name,
         crew_lead_phone: showForm.crew_lead_phone,
+        location_crew_leads: showForm.location_crew_leads,
         default_hourly_rate: showForm.default_hourly_rate,
         coordinator_name: showForm.coordinator_name,
         coordinator_phone: showForm.coordinator_phone,
@@ -15003,6 +15012,9 @@ function EventsClientInner({
                 <label className="field"><span>Crew lead name</span><input value={showForm.crew_lead_name} onChange={(e) => setShowForm((c) => ({ ...c, crew_lead_name: e.target.value }))} placeholder="Kevin Murphy" /></label>
                 <label className="field"><span>Crew lead phone</span><input value={showForm.crew_lead_phone} onChange={(e) => setShowForm((c) => ({ ...c, crew_lead_phone: e.target.value }))} placeholder="310-698-9092" /></label>
               </div>
+              <div className="card compact" style={{marginTop:10}}><strong>Crew leads by work location</strong><p className="small muted">Reminders include the contact for that shift’s location. Save the event after editing.</p>
+                {[...new Set([workLocation(showForm, {}), ...subCalls.filter(call=>laborDays.some(day=>day.id===call.labor_day_id&&day.show_id===editingShowId)).map(call=>workLocation(showForm,call))])].map(location=>{const key=locationLeadKey(location),lead=readLocationLeads(showForm.location_crew_leads)[key]||{name:"",phone:""};return <fieldset key={key} style={{marginTop:10}}><legend>{location}</legend><div className="grid grid-2"><label className="field"><span>Crew lead name for {location}</span><input value={lead.name} onChange={e=>{const name=e.target.value;setShowForm(c=>({...c,location_crew_leads:JSON.stringify({...readLocationLeads(c.location_crew_leads),[key]:{...lead,name}})}));}} /></label><label className="field"><span>Crew lead phone for {location}</span><input type="tel" value={lead.phone} onChange={e=>{const phone=e.target.value;setShowForm(c=>({...c,location_crew_leads:JSON.stringify({...readLocationLeads(c.location_crew_leads),[key]:{...lead,phone}})}));}} /></label></div></fieldset>;})}
+              </div>
               <div className="grid grid-2" style={{ marginTop: 10 }}>
                 <label className="field"><span>Coordinator name</span><input value={showForm.coordinator_name} onChange={(e) => setShowForm((c) => ({ ...c, coordinator_name: e.target.value }))} /></label>
                 <label className="field"><span>Coordinator phone</span><input value={showForm.coordinator_phone} onChange={(e) => setShowForm((c) => ({ ...c, coordinator_phone: e.target.value }))} /></label>
@@ -15772,6 +15784,7 @@ function EventsClientInner({
               </select>
               <span className="small muted">Choose one person to create a list containing only the labor booked or managed by that coordinator.</span>
             </label>
+            <label className="field"><span>Call-time highlighting</span><select aria-label="Call-time highlighting" value={crewListHighlighted ? "highlighted" : "regular"} onChange={(event)=>setCrewListHighlighted(event.target.value === "highlighted")}><option value="regular">Regular</option><option value="highlighted">Highlight call times after 8 AM</option></select><small>Each later start time gets its own color on both day and booth crew lists.</small></label>
             <label className="checkbox-line" style={{ cursor: "pointer" }}>
               <input
                 type="checkbox"

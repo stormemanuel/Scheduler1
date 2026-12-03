@@ -1,6 +1,6 @@
 const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('node:assert/strict'),ts=require('typescript');
 const root=path.resolve(__dirname,'..');const js=source=>ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
-const helpers={};for(const file of ['lib/reminder-stages.ts','lib/schedule-locations.ts'])vm.runInNewContext(js(fs.readFileSync(path.join(root,file),'utf8')),{exports:helpers});
+const helpers={};for(const file of ['lib/reminder-stages.ts','lib/schedule-locations.ts','lib/work-location-leads.ts'])vm.runInNewContext(js(fs.readFileSync(path.join(root,file),'utf8')),{exports:helpers,require:()=>helpers});
 function extract(file,names){const source=fs.readFileSync(path.join(root,file),'utf8'),ast=ts.createSourceFile(file,source,ts.ScriptTarget.Latest,true,file.endsWith('tsx')?ts.ScriptKind.TSX:ts.ScriptKind.TS),parts=[];function walk(node){if(ts.isFunctionDeclaration(node)&&names.includes(node.name?.text))parts.push(node.getText(ast));ts.forEachChild(node,walk)}walk(ast);return parts.join('\n');}
 const scheduleTemplate='Emanuel Labor Services Labor Call\n\nHi {first_name}\n\nSchedule:\n{schedule}\n\nPlease confirm.';
 const day={labor_date:'2026-12-10'},call={start_time:'08:00',end_time:'18:00',area:'Main',role_name:'Stagehand'},assignment={};

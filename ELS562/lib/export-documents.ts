@@ -8,6 +8,7 @@ export type ExportSection = {
   subheading?: string;
   columns?: string[];
   rows?: ExportCell[][];
+  rowColors?: Array<string | null>;
   rowKinds?: Array<"data" | "day-divider" | "spacer" | "group-label" | "full-divider" | "half-divider" | "other-divider">;
   paragraphs?: ExportCell[];
   accentColor?: string;
@@ -231,7 +232,9 @@ function buildExportHtml(document: ExportDocument) {
           if (rowKind === "spacer") {
             return `<tr class="spacer-row">${section.columns?.map(() => "<td></td>").join("")}</tr>`;
           }
-          return `<tr>${section.columns?.map((_, index) => `<td>${htmlEscape(row[index])}</td>`).join("")}</tr>`;
+          const color = section.rowColors?.[rowIndex];
+          const style = color && /^#[0-9a-f]{6}$/i.test(color) ? ` style="background:${color} !important"` : "";
+          return `<tr>${section.columns?.map((_, index) => `<td${style}>${htmlEscape(row[index])}</td>`).join("")}</tr>`;
         }).join("") : `<tr><td colspan="${section.columns.length}" class="empty">No rows found.</td></tr>`}</tbody>
       </table>` : "";
     const headingClass = section.headingStyle === "day-bar" ? "section-heading-bar day-heading-bar" : "section-heading-bar";
@@ -445,7 +448,7 @@ function columnWidth(column: string, columnCount: number) {
   return 2400;
 }
 
-function tableXml(columns: string[], rows: ExportCell[][], rowKinds?: ExportSection["rowKinds"], preface?: { heading?: ExportCell; subheading?: ExportCell; paragraphs?: ExportCell[]; accentColor?: ExportCell }) {
+function tableXml(columns: string[], rows: ExportCell[][], rowKinds?: ExportSection["rowKinds"], preface?: { rowColors?: Array<string | null>; heading?: ExportCell; subheading?: ExportCell; paragraphs?: ExportCell[]; accentColor?: ExportCell }) {
   const requestedWidths = columns.map((column) => columnWidth(column, columns.length));
   const requestedTotal = requestedWidths.reduce((sum, width) => sum + width, 0);
   // Landscape exports have 14,760 twips of usable width. Apple Pages collapses
@@ -481,7 +484,8 @@ function tableXml(columns: string[], rows: ExportCell[][], rowKinds?: ExportSect
         if (rowKind === "spacer") {
           return `<w:tr>${columns.map((_, index) => tableCell("", false, widths[index])).join("")}</w:tr>`;
         }
-        return `<w:tr>${columns.map((_, index) => tableCell(row[index], false, widths[index])).join("")}</w:tr>`;
+        const color = preface?.rowColors?.[rowIndex];
+        return `<w:tr>${columns.map((_, index) => tableCell(row[index], false, widths[index], color && /^#[0-9a-f]{6}$/i.test(color) ? {fill:color.slice(1)} : undefined)).join("")}</w:tr>`;
       }).join("")
     : `<w:tr>${mergedTableCell("No rows found.", columns.length, tableWidth)}</w:tr>`;
   return `<w:tbl><w:tblPr><w:tblW w:w="${tableWidth}" w:type="dxa"/><w:jc w:val="left"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/><w:left w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/><w:right w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/></w:tblBorders></w:tblPr>${tableGrid}${prefaceRows}${header}${body}</w:tbl>`;
@@ -493,11 +497,12 @@ function sectionDividerXml(color: ExportCell | undefined) {
 
 function callSheetSectionXml(section: ExportSection) {
   const rows = section.rows ?? [];
-  const useTableLayout = (section.columns?.length ?? 0) >= 7 || Boolean(section.rowKinds?.length);
+  const useTableLayout = (section.columns?.length ?? 0) >= 7 || Boolean(section.rowKinds?.length) || Boolean(section.rowColors?.some(Boolean));
 
   if (useTableLayout && section.columns?.length) {
     return [
       tableXml(section.columns, rows, section.rowKinds, {
+        rowColors: section.rowColors,
         heading: section.heading,
         subheading: section.subheading,
         paragraphs: section.paragraphs,
@@ -553,7 +558,7 @@ function buildDocumentXml(document: ExportDocument) {
       section.heading ? paragraph(section.heading, true, 28, { keepNext: true, color: wordColorValue(section.accentColor) }) : "",
       section.subheading ? paragraph(section.subheading, true, 21, { keepNext: true }) : "",
       ...(section.paragraphs?.map((item) => paragraph(item, false, 21)) ?? []),
-      section.columns?.length ? tableXml(section.columns, section.rows ?? [], section.rowKinds) : "",
+      section.columns?.length ? tableXml(section.columns, section.rows ?? [], section.rowKinds, {rowColors:section.rowColors}) : "",
       paragraph(""),
     ].join("");
   }).join("");

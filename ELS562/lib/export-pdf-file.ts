@@ -46,6 +46,8 @@ export async function createExportPdf(document: ExportDocument, logo?: string): 
         didParseCell(data) {
           if (data.section !== "body") return;
           const kind = section.rowKinds?.[data.row.index];
+          const color = section.rowColors?.[data.row.index];
+          if (color && /^#[0-9a-f]{6}$/i.test(color)) data.cell.styles.fillColor = [1,3,5].map(index=>parseInt(color.slice(index,index+2),16)) as [number,number,number];
           if (kind && kind !== "data" && kind !== "spacer") { data.cell.styles.fillColor = [237, 243, 245]; data.cell.styles.fontStyle = "bold"; }
         },
       });
