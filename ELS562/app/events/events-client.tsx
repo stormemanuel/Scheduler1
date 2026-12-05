@@ -13,7 +13,7 @@ import { readCallNext, stripCallNext } from "@/lib/call-next";
 import { CallNextPanel } from "@/lib/ui/call-next-panel";
 import { activeBookingHolds, stripBookingHolds, type BookingHold } from "@/lib/booking-holds";
 import { useScrollAnchor } from "@/lib/ui/use-scroll-anchor";
-import { areaDisplayLabel, scheduleAreaSummary } from "@/lib/area-display";
+import { crewListAreaLabel, areaDisplayLabel, scheduleAreaSummary } from "@/lib/area-display";
 import { availabilityDateRange, broadAvailabilityMessage, broadAvailabilityEventLabel } from "@/lib/broad-availability";
 import { matchesEventCallSearch } from "@/lib/event-call-search";
 import { cleanAvailabilityMessage, formatAvailabilityGroups } from "@/lib/availability-message";
@@ -9207,6 +9207,7 @@ function EventsClientInner({
     const includeEmail = Boolean(options?.includeEmail);
     const coordinatorUserId = safeText(options?.coordinatorUserId);
     const coordinatorFilterName = coordinatorUserId ? coordinatorNameForUserId(coordinatorUserId) : "";
+    const areaForCrewList = (call: SubCallRecord) => crewListAreaLabel({area:call.area,booth:subCallBoothNumber(call),location:workLocation(selectedShow,call),reference:subCallReferenceNumber(call)},displayCalls.map(item=>({area:item.call.area,booth:subCallBoothNumber(item.call),location:workLocation(selectedShow,item.call),reference:subCallReferenceNumber(item.call)})));
     const crewListAssignmentsForCall = (call: SubCallRecord) => getCallAssignments(call.id)
       .filter(({ assignment }) => !coordinatorUserId || effectiveAssignmentCoordinatorId(assignment, call) === coordinatorUserId);
 
@@ -9338,7 +9339,7 @@ function EventsClientInner({
 
       const rows = dayCalls.reduce<ExportCell[][]>((acc, call, index) => {
         const callAssignments = crewListAssignmentsForCall(call);
-        const areaLabel = areaDisplayLabel(call.area, subCallBoothNumber(call));
+        const areaLabel = areaForCrewList(call);
         const timeLabel = formatTimeRange(call);
         const referenceNumber = subCallReferenceNumber(call);
         const callDetails = [call.role_name, subCallBoothNumber(call) ? `Booth: ${subCallBoothNumber(call)}` : "", call.po_number ? `PO: ${call.po_number}` : "", areaLeadLine(call), call.one_hour_walkaway ? "1 hr walkaway" : ""].filter(Boolean).join(" • ");
@@ -9376,7 +9377,7 @@ function EventsClientInner({
 
       const neededTotal = dayCalls.reduce((sum, call) => sum + Math.max(0, Number(call.crew_needed || 0)), 0);
       const assignedTotal = dayCalls.reduce((sum, call) => sum + crewListAssignmentsForCall(call).length, 0);
-      const uniqueAreas = [...new Set(dayCalls.map((call) => areaDisplayLabel(call.area, subCallBoothNumber(call))).filter(Boolean))];
+      const uniqueAreas = [...new Set(dayCalls.map((call) => areaForCrewList(call)).filter(Boolean))];
 
       return {
         heading: `${day.labor_date}${day.label ? ` - ${day.label}` : ""}`,

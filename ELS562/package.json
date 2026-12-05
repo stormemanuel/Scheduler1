@@ -48,7 +48,8 @@
     "test:day-crew-sort": "node tests/day-crew-sort.cjs",
     "test:day-crew-summary": "node tests/day-crew-summary.cjs",
     "test:work-location-groups": "node tests/work-location-groups.cjs",
-    "test:sign-in-options-browser": "node tests/sign-in-options-browser.cjs"
+    "test:sign-in-options-browser": "node tests/sign-in-options-browser.cjs",
+    "test:crew-area-booth": "node tests/crew-area-booth.cjs"
   },
   "dependencies": {
     "@supabase/ssr": "0.5.2",
