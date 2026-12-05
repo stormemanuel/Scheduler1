@@ -3595,7 +3595,7 @@ function EventsClientInner({
   const [coordinatorSheetImporting, setCoordinatorSheetImporting] = useState(false);
   const coordinatorSheetInputRef = useRef<HTMLInputElement | null>(null);
   const [signInSheetModalOpen, setSignInSheetModalOpen] = useState(false);
-  const [crewListHighlighted, setCrewListHighlighted] = useState(false);
+  const [crewListHighlightMode, setCrewListHighlightMode] = useState<"regular" | "highlighted" | "monochrome">("regular");
   const [signInSheetSpaces, setSignInSheetSpaces] = useState(30);
   const [signInSheetDateId, setSignInSheetDateId] = useState("");
 
@@ -9393,7 +9393,7 @@ function EventsClientInner({
       ],
       sections,
     };
-    return crewListHighlighted ? highlightCrewCallTimes(document) : document;
+    return crewListHighlightMode === "regular" ? document : highlightCrewCallTimes(document, crewListHighlightMode === "monochrome" ? "monochrome" : "color");
   }
 
   function signInSheetHtmlEscape(value: unknown) {
@@ -15784,7 +15784,7 @@ function EventsClientInner({
               </select>
               <span className="small muted">Choose one person to create a list containing only the labor booked or managed by that coordinator.</span>
             </label>
-            <label className="field"><span>Call-time highlighting</span><select aria-label="Call-time highlighting" value={crewListHighlighted ? "highlighted" : "regular"} onChange={(event)=>setCrewListHighlighted(event.target.value === "highlighted")}><option value="regular">Regular</option><option value="highlighted">Highlight call times after 8 AM</option></select><small>Each later start time gets its own color on both day and booth crew lists.</small></label>
+            <label className="field"><span>Call-time highlighting</span><select aria-label="Call-time highlighting" value={crewListHighlightMode} onChange={(event)=>setCrewListHighlightMode(event.target.value as "regular" | "highlighted" | "monochrome")}><option value="regular">Regular</option><option value="highlighted">Highlight call times after 8 AM</option><option value="monochrome">Black &amp; white — shade calls after 8 AM</option></select><small>Color mode gives each later start time its own color. Black & white keeps 8 AM and earlier rows white and all later calls the same gray, without alternating row shading.</small></label>
             <label className="checkbox-line" style={{ cursor: "pointer" }}>
               <input
                 type="checkbox"
