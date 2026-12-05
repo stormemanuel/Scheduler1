@@ -35,7 +35,7 @@ export async function createExportPdf(document: ExportDocument, logo?: string): 
     const times=paragraphs.slice(4,-1),rows=Math.max(1,times.length);
     const timeSize=Math.min(14,height*.135/rows/1.3);
     pdf.setFont("helvetica","normal");pdf.setFontSize(timeSize);
-    times.forEach((value,index)=>pdf.text(value,center,height*.54+index*timeSize*1.3,{align:"center"}));
+    times.forEach((value,index)=>pdf.text(value,margin,height*.54+index*timeSize*1.3,{align:"left"}));
     pdf.setFontSize(8);pdf.text(pdf.splitTextToSize(paragraphs.at(-1)||"",usable),margin,height*.70);
     autoTable(pdf,{startY:height*.75,margin:{left:margin,right:margin,top:margin,bottom:margin},head:[section.columns||[]],body:(section.rows||[]).map(row=>row.map(text)),theme:"grid",styles:{fontSize:9,cellPadding:4,minCellHeight:height*.024,textColor:[15,42,49]},headStyles:{fillColor:[237,243,245],textColor:[15,42,49]}});
     y=height-margin-15;

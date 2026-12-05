@@ -319,7 +319,7 @@ function buildExportHtml(document: ExportDocument) {
   .divider-blocks {position:absolute;top:43%;width:100%;font-size:19px;font-weight:bold;}
   .divider-other {position:absolute;top:47%;width:100%;font-size:11px;margin:0;}
   .divider-call-label {position:absolute;top:51%;left:0;width:100%;}
-  .divider-times {position:absolute;top:55%;width:100%;height:14%;display:flex;flex-direction:column;align-items:center;line-height:1.3;}
+  .divider-times {position:absolute;top:55%;width:100%;height:14%;display:flex;flex-direction:column;align-items:flex-start;text-align:left;line-height:1.3;}
   .divider-note {position:absolute;top:70%;width:100%;font-size:9px;text-align:left;margin:0;}
   .day-divider-cover table {position:absolute;top:76%;width:100%;font-size:10px;text-align:left;margin:0;}
   .day-divider-cover td {height:17px;padding:4px;}
@@ -579,7 +579,7 @@ function buildDocumentXml(document: ExportDocument) {
   const meta = document.meta?.filter(([, value]) => asText(value)).map(([label, value]) => paragraph(`${asText(label)}: ${asText(value)}`, false, 20)).join("") ?? "";
   const sections = document.sections.map((section, index) => {
     const before = index > 0 && (section.pageBreakBefore || document.sections[index - 1].pageBreakAfter) ? '<w:p><w:r><w:br w:type="page"/></w:r></w:p>' : "";
-    if (section.dayDivider) {const parts=section.paragraphs||[];return before + [paragraph("DAILY LABOR",true,28),paragraph(section.heading,true,64),paragraph(asText(section.subheading).replace(/^LABOR\s*[—-]\s*/i,""),true,48),...parts.slice(0,4).map((value,index)=>paragraph(value,index<2,index===0?32:22)),...parts.slice(4,-1).map(value=>paragraph(value,false,Math.floor(Math.min(26,Math.max(4,220/Math.max(1,parts.length-5))))).replace("<w:p>",'<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="0" w:after="0"/></w:pPr>')),paragraph(parts.at(-1),false,16),tableXml(section.columns||[],section.rows||[])].join("");}
+    if (section.dayDivider) {const parts=section.paragraphs||[];return before + [paragraph("DAILY LABOR",true,28),paragraph(section.heading,true,64),paragraph(asText(section.subheading).replace(/^LABOR\s*[—-]\s*/i,""),true,48),...parts.slice(0,4).map((value,index)=>paragraph(value,index<2,index===0?32:22)),...parts.slice(4,-1).map(value=>paragraph(value,false,Math.floor(Math.min(26,Math.max(4,220/Math.max(1,parts.length-5))))).replace("<w:p>",'<w:p><w:pPr><w:jc w:val="left"/><w:spacing w:before="0" w:after="0"/></w:pPr>')),paragraph(parts.at(-1),false,16),tableXml(section.columns||[],section.rows||[])].join("");}
     if (document.layout === "call-sheet") return before + callSheetSectionXml(section);
     return before + [
       section.heading ? paragraph(section.heading, true, 28, { keepNext: true, color: wordColorValue(section.accentColor) }) : "",
