@@ -3608,7 +3608,9 @@ function EventsClientInner({
   const [dayCrewListSort, setDayCrewListSort] = useState<"booth" | "time">("booth");
   const [crewListHighlightMode, setCrewListHighlightMode] = useState<"regular" | "highlighted" | "monochrome">("regular");
   const [signInSheetSpaces, setSignInSheetSpaces] = useState(30);
-  const [signInSheetDateId, setSignInSheetDateId] = useState("");
+  const [signInSheetSelectedDayIds, setSignInSheetSelectedDayIds] = useState<string[]>([]);
+  const [signInSheetRowsByDayId, setSignInSheetRowsByDayId] = useState<Record<string, number>>({});
+  useEffect(()=>{if(!signInSheetModalOpen)return;const before=document.body.style.overflow;document.body.style.overflow="hidden";const close=(event:KeyboardEvent)=>{if(event.key==="Escape")setSignInSheetModalOpen(false);};window.addEventListener("keydown",close);return()=>{document.body.style.overflow=before;window.removeEventListener("keydown",close);};},[signInSheetModalOpen]);
 
   const [importMode, setImportMode] = useState<ImportMode>("create");
   const [importFile, setImportFile] = useState<File | null>(null);
@@ -4606,7 +4608,7 @@ function EventsClientInner({
   }, [laborDays, selectedShow]);
 
   useEffect(() => {
-    setSignInSheetDateId((current) => visibleLaborDays.some((day) => day.id === current) ? current : (visibleLaborDays[0]?.id || ""));
+    setSignInSheetSelectedDayIds(current => current.filter(id=>visibleLaborDays.some(day=>day.id===id)));
   }, [selectedShow?.id, visibleLaborDays]);
 
   const estimate = useMemo(() => {
@@ -9507,7 +9509,7 @@ function EventsClientInner({
 
   function buildSignInSheetPage(params: { day?: LaborDayRecord; blankDate?: boolean }) {
     if (!selectedShow) return "";
-    const rowCount = signInSheetSpaces;
+    const rowCount = params.blankDate ? signInSheetSpaces : signInSheetRowsByDayId[params.day?.id || ""] || 30;
     const dateText = params.blankDate ? `<span class="write-line date-line"></span>` : signInSheetHtmlEscape(params.day ? formatFullDate(params.day.labor_date) : "");
     const identifierDate = params.blankDate ? "Blank Date" : (params.day ? formatFullDate(params.day.labor_date) : "");
     return `
@@ -9640,7 +9642,7 @@ function EventsClientInner({
     const sheets = (options?.blankDate ? [undefined] : days).map(day => ({
       clientEvent: signInSheetClientEventLabel(), date: day ? formatFullDate(day.labor_date) : "",
       location: signInSheetLocationLabel(), crewLead: signInSheetCrewLeadLabel(day?.id), projectManager: signInSheetProjectManagerLabel(),
-      rowCount: signInSheetSpaces,
+      rowCount: day ? signInSheetRowsByDayId[day.id] || 30 : signInSheetSpaces,
     }));
     try {
       await exportDocumentPdfFile({ title: "Emanuel Labor Services - Sign In / Sign Out Sheet", sections: [] }, filename, {
@@ -9653,17 +9655,10 @@ function EventsClientInner({
     }
   }
 
-  function exportSelectedSignInSheetDate() {
-    const day = visibleLaborDays.find((item) => item.id === signInSheetDateId) || visibleLaborDays[0] || null;
-    if (!day) {
-      setMsg({ kind: "error", text: "No labor date selected. Use Blank Date / No Labor Day if this event has no labor days yet." });
-      return;
-    }
-    openSignInSheetPdf([day], { filenameSuffix: day.labor_date });
-  }
-
-  function exportAllSignInSheetDates() {
-    openSignInSheetPdf(visibleLaborDays, { filenameSuffix: "All_Dates" });
+  function exportSelectedSignInSheetDates() {
+    const days=visibleLaborDays.filter(day=>signInSheetSelectedDayIds.includes(day.id));
+    if (!days.length) {setMsg({kind:"error",text:"Select at least one labor date."});return;}
+    void openSignInSheetPdf(days,{filenameSuffix:days.length===1?days[0].labor_date:"Selected_Dates"});
   }
 
   function exportBlankDateSignInSheet() {
@@ -15889,8 +15884,8 @@ function EventsClientInner({
   }
 
   function renderSignInSheetModal() {
-    if (!signInSheetModalOpen || !selectedShow) return null;
-    return (
+    if (!signInSheetModalOpen || !selectedShow || typeof document === "undefined") return null;
+    return createPortal(
       <>
         <div
           aria-hidden="true"
@@ -15898,7 +15893,7 @@ function EventsClientInner({
           style={{
             position: "fixed",
             inset: 0,
-            zIndex: 99990,
+            zIndex: 1000000,
             background: "rgba(3, 18, 22, .32)",
           }}
         />
@@ -15912,10 +15907,10 @@ function EventsClientInner({
             top: "max(24px, env(safe-area-inset-top))",
             left: "50%",
             transform: "translateX(-50%)",
-            zIndex: 100000,
+            zIndex: 1000001,
             width: "min(760px, calc(100vw - 32px))",
             maxWidth: "calc(100vw - 32px)",
-            maxHeight: "calc(100vh - 48px)",
+            maxHeight: "calc(100dvh - 48px)",
             overflowY: "auto",
             overscrollBehavior: "contain",
             boxShadow: "0 24px 64px rgba(4, 33, 38, .34)",
@@ -15937,29 +15932,15 @@ function EventsClientInner({
           </div>
 
           <div className="grid" style={{ gap: 12, marginTop: 14 }}>
-            <label className="field">
-              <span>Spaces to sign in per date</span>
-              <select aria-label="Spaces to sign in per date" value={signInSheetSpaces} onChange={(event) => setSignInSheetSpaces(Number(event.target.value))}>
-                {[30, 60, 90, 110].map((spaces) => <option key={spaces} value={spaces}>{spaces} spaces</option>)}
-              </select>
-            </label>
             <div>
               <h4 style={{ margin: "0 0 8px" }}>Existing Labor Dates</h4>
               {visibleLaborDays.length ? (
                 <div className="grid" style={{ gap: 8 }}>
                   {visibleLaborDays.map((day) => (
-                    <label key={day.id} className="checkbox-line" style={{ cursor: "pointer" }}>
-                      <input
-                        type="radio"
-                        name="sign-in-sheet-date"
-                        checked={signInSheetDateId === day.id}
-                        onChange={() => setSignInSheetDateId(day.id)}
-                      />
-                      <span>
-                        <strong>{formatFullDate(day.labor_date)}</strong>
-                        {day.label ? <small>{day.label}</small> : null}
-                      </span>
-                    </label>
+                    <div key={day.id} className="card compact" style={{display:"flex",gap:12,alignItems:"center",flexWrap:"wrap",boxShadow:"none"}}>
+                      <label className="checkbox-line" style={{cursor:"pointer",flex:"1 1 220px"}}><input type="checkbox" aria-label={`Select ${formatFullDate(day.labor_date)}`} checked={signInSheetSelectedDayIds.includes(day.id)} onChange={event=>setSignInSheetSelectedDayIds(current=>event.target.checked?[...current.filter(id=>id!==day.id),day.id]:current.filter(id=>id!==day.id))}/><span><strong>{formatFullDate(day.labor_date)}</strong>{day.label?<small style={{display:"block"}}>{day.label}</small>:null}</span></label>
+                      <label className="field" style={{flex:"0 1 150px",margin:0}}><span>Sign-in rows</span><select aria-label={`Rows for ${formatFullDate(day.labor_date)}`} value={signInSheetRowsByDayId[day.id]||30} onChange={event=>{const rows=Number(event.target.value);setSignInSheetRowsByDayId(current=>({...current,[day.id]:rows}));}}>{[30,50,75,100].map(rows=><option key={rows} value={rows}>{rows} rows</option>)}</select></label>
+                    </div>
                   ))}
                 </div>
               ) : (
@@ -15968,8 +15949,9 @@ function EventsClientInner({
             </div>
 
             <div className="toolbar">
-              <button type="button" className="primary" disabled={!visibleLaborDays.length} onClick={() => { exportSelectedSignInSheetDate(); setSignInSheetModalOpen(false); }}>Download Selected Date</button>
-              <button type="button" className="ghost" disabled={!visibleLaborDays.length} onClick={() => { exportAllSignInSheetDates(); setSignInSheetModalOpen(false); }}>Download All Dates</button>
+              <button type="button" className="ghost" onClick={()=>setSignInSheetSelectedDayIds(visibleLaborDays.map(day=>day.id))}>Select all dates</button>
+              <button type="button" className="ghost" onClick={()=>setSignInSheetSelectedDayIds([])}>Clear dates</button>
+              <button type="button" className="primary" disabled={!visibleLaborDays.some(day=>signInSheetSelectedDayIds.includes(day.id))} onClick={() => { exportSelectedSignInSheetDates(); setSignInSheetModalOpen(false); }}>Download Selected Dates Together</button>
             </div>
 
             <div className="divider" style={{ textAlign: "center", fontWeight: 900, color: "#64757b" }}>OR</div>
@@ -15982,12 +15964,13 @@ function EventsClientInner({
                     Creates a sign-in sheet with the event information filled in and the Date field left blank for handwritten use. This does not create or change any labor days.
                   </div>
                 </div>
+                <label className="field"><span>Blank sheet rows</span><select aria-label="Blank sheet rows" value={signInSheetSpaces} onChange={event=>setSignInSheetSpaces(Number(event.target.value))}>{[30,50,75,100].map(rows=><option key={rows} value={rows}>{rows} rows</option>)}</select></label>
                 <button type="button" className="primary" onClick={() => { exportBlankDateSignInSheet(); setSignInSheetModalOpen(false); }}>Download Blank Date Sheet</button>
               </div>
             </div>
           </div>
         </div>
-      </>
+      </>, document.body
     );
   }
 
@@ -16814,7 +16797,7 @@ function EventsClientInner({
                   {renderCrewListOptionsModal()}
                   {renderCoordinatorSheetPreviewModal()}
                   <span style={{ position: "relative", display: "inline-flex", overflow: "visible" }}>
-                    <button type="button" className="ghost" onClick={() => setSignInSheetModalOpen((current) => !current)}>
+                    <button type="button" className="ghost" onClick={() => {if(!signInSheetModalOpen)setSignInSheetSelectedDayIds(visibleLaborDays.map(day=>day.id));setSignInSheetModalOpen(current=>!current);}}>
                       {signInSheetModalOpen ? "Hide Sign In / Out Sheet" : "Sign In / Out Sheet"}
                     </button>
                     {renderSignInSheetModal()}
