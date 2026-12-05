@@ -1,5 +1,6 @@
 "use client";
 
+import {sortDayCrewRowsByTime} from '@/lib/day-crew-sort';
 import {highlightCrewCallTimes} from '@/lib/crew-call-highlights';
 import {readLocationLeads,locationLeadKey,locationCrewLeadSummary} from '@/lib/work-location-leads';
 import { stripArrivals } from "@/lib/arrival-checklist";
@@ -3595,6 +3596,7 @@ function EventsClientInner({
   const [coordinatorSheetImporting, setCoordinatorSheetImporting] = useState(false);
   const coordinatorSheetInputRef = useRef<HTMLInputElement | null>(null);
   const [signInSheetModalOpen, setSignInSheetModalOpen] = useState(false);
+  const [dayCrewListSort, setDayCrewListSort] = useState<"booth" | "time">("booth");
   const [crewListHighlightMode, setCrewListHighlightMode] = useState<"regular" | "highlighted" | "monochrome">("regular");
   const [signInSheetSpaces, setSignInSheetSpaces] = useState(30);
   const [signInSheetDateId, setSignInSheetDateId] = useState("");
@@ -9367,7 +9369,7 @@ function EventsClientInner({
         columns: includeEmail
           ? ["Name", "Subgroup / Area", "Times", "Position", "Contact Number", "Email", "Status", "Notes"]
           : ["Name", "Subgroup / Area", "Times", "Position", "Contact Number", "Status", "Notes"],
-        rows,
+        rows: dayCrewListSort === "time" ? sortDayCrewRowsByTime(rows) : rows,
       };
     });
 
@@ -15784,6 +15786,7 @@ function EventsClientInner({
               </select>
               <span className="small muted">Choose one person to create a list containing only the labor booked or managed by that coordinator.</span>
             </label>
+            {eventDisplayMode !== "booth" ? <label className="field"><span>Day crew list sort</span><select aria-label="Day crew list sort" value={dayCrewListSort} onChange={event=>setDayCrewListSort(event.target.value as "booth" | "time")}><option value="booth">Booth, then call time</option><option value="time">Call time, then booth — check-in order</option></select></label> : null}
             <label className="field"><span>Call-time highlighting</span><select aria-label="Call-time highlighting" value={crewListHighlightMode} onChange={(event)=>setCrewListHighlightMode(event.target.value as "regular" | "highlighted" | "monochrome")}><option value="regular">Regular</option><option value="highlighted">Highlight call times after 8 AM</option><option value="monochrome">Black &amp; white — shade calls after 8 AM</option></select><small>Color mode gives each later start time its own color. Black & white keeps 8 AM and earlier rows white and all later calls the same gray, without alternating row shading.</small></label>
             <label className="checkbox-line" style={{ cursor: "pointer" }}>
               <input
