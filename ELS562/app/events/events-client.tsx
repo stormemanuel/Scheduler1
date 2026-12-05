@@ -1,7 +1,7 @@
 "use client";
 
 import {dayCrewDivider} from '@/lib/day-crew-summary';
-import {sortDayCrewRowsByTime} from '@/lib/day-crew-sort';
+import {sortDayCrewRowsByTime,onsiteReplacementRank,replacementSectionsLast} from '@/lib/day-crew-sort';
 import {highlightCrewCallTimes} from '@/lib/crew-call-highlights';
 import {readLocationLeads,locationLeadKey,locationCrewLeadSummary} from '@/lib/work-location-leads';
 import { stripArrivals } from "@/lib/arrival-checklist";
@@ -2890,6 +2890,8 @@ function compareCrewSheetRows(a: CrewSheetSortItem, b: CrewSheetSortItem) {
   const dateCompare = a.date.localeCompare(b.date);
   if (dateCompare) return dateCompare;
 
+  const replacementCompare = onsiteReplacementRank(a.roleName) - onsiteReplacementRank(b.roleName);
+  if (replacementCompare) return replacementCompare;
   const startCompare = timeSortValue(a.startTime) - timeSortValue(b.startTime);
   if (startCompare) return startCompare;
 
@@ -9311,7 +9313,7 @@ function EventsClientInner({
       const dayCalls = displayCalls
         .filter((item) => item.day.id === day.id)
         .map((item) => item.call)
-        .sort((a, b) => boothLabel(a.area).localeCompare(boothLabel(b.area)) || a.start_time.localeCompare(b.start_time) || safeText(a.role_name).localeCompare(safeText(b.role_name)));
+        .sort((a, b) => onsiteReplacementRank(a.role_name)-onsiteReplacementRank(b.role_name) || boothLabel(a.area).localeCompare(boothLabel(b.area)) || a.start_time.localeCompare(b.start_time) || safeText(a.role_name).localeCompare(safeText(b.role_name)));
 
       if (!dayCalls.length) {
         return {
@@ -9376,7 +9378,7 @@ function EventsClientInner({
     });
 
     let sections: ExportDocument["sections"] = (eventDisplayMode === "booth"
-      ? boothSubCallSections
+      ? replacementSectionsLast(boothSubCallSections)
       : daySeparatedSections).filter((section) => !coordinatorUserId || Boolean(section.rows?.length));
     if (crewListPageMode !== "crew") {
       sections = visibleLaborDays.flatMap((day, index) => {
@@ -9389,7 +9391,7 @@ function EventsClientInner({
         if (eventDisplayMode !== "booth" || !daySection.rows?.length) return [divider, daySection];
         const groups = new Map<string, ExportCell[][]>();
         for (const row of daySection.rows) {if (!row.some(value=>String(value??'').trim()))continue;const area=String(row[1]||"Area TBD");groups.set(area,[...(groups.get(area)||[]),row.filter((_,column)=>column!==1)]);}
-        return [divider,...[...groups.entries()].map(([area,rows])=>({heading:area,subheading:formatFullDate(day.labor_date),columns:daySection.columns?.filter((_,column)=>column!==1),rows}))];
+        return [divider,...replacementSectionsLast([...groups.entries()].map(([area,rows])=>({heading:area,subheading:formatFullDate(day.labor_date),columns:daySection.columns?.filter((_,column)=>column!==1),rows})))];
       });
     }
 
