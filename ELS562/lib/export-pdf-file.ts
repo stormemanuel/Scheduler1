@@ -32,10 +32,10 @@ export async function createExportPdf(document: ExportDocument, logo?: string): 
     pdf.setFontSize(16);pdf.text(paragraphs[1]||"",center,height*.43,{align:"center"});
     pdf.setFont("helvetica","normal");pdf.setFontSize(11);pdf.text(paragraphs[2]||"",center,height*.46,{align:"center"});
     pdf.setFont("helvetica","bold");pdf.setFontSize(13);pdf.text("CALL TIMES / CREW COUNTS",center,height*.505,{align:"center"});
-    const times=paragraphs.slice(4,-1),columns=Math.min(6,Math.max(2,Math.ceil(times.length/9))),rows=Math.max(1,Math.ceil(times.length/columns));
-    const timeSize=Math.min(13,height*.135/rows/1.3),columnWidth=usable/columns;
+    const times=paragraphs.slice(4,-1),rows=Math.max(1,times.length);
+    const timeSize=Math.min(14,height*.135/rows/1.3);
     pdf.setFont("helvetica","normal");pdf.setFontSize(timeSize);
-    times.forEach((value,index)=>pdf.text(value,margin+columnWidth*(index%columns+.5),height*.54+Math.floor(index/columns)*timeSize*1.3,{align:"center"}));
+    times.forEach((value,index)=>pdf.text(value,center,height*.54+index*timeSize*1.3,{align:"center"}));
     pdf.setFontSize(8);pdf.text(pdf.splitTextToSize(paragraphs.at(-1)||"",usable),margin,height*.70);
     autoTable(pdf,{startY:height*.75,margin:{left:margin,right:margin,top:margin,bottom:margin},head:[section.columns||[]],body:(section.rows||[]).map(row=>row.map(text)),theme:"grid",styles:{fontSize:9,cellPadding:4,minCellHeight:height*.024,textColor:[15,42,49]},headStyles:{fillColor:[237,243,245],textColor:[15,42,49]}});
     y=height-margin-15;
