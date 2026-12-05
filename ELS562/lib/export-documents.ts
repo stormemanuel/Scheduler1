@@ -12,7 +12,7 @@ export type ExportSection = {
   columns?: string[];
   rows?: ExportCell[][];
   rowColors?: Array<string | null>;
-  rowKinds?: Array<"data" | "day-divider" | "spacer" | "group-label" | "full-divider" | "half-divider" | "other-divider">;
+  rowKinds?: Array<"data" | "location-divider" | "day-divider" | "spacer" | "group-label" | "full-divider" | "half-divider" | "other-divider">;
   paragraphs?: ExportCell[];
   accentColor?: string;
 };
@@ -238,6 +238,7 @@ function buildExportHtml(document: ExportDocument) {
           if (rowKind === "full-divider" || rowKind === "half-divider" || rowKind === "other-divider") {
             return `<tr class="schedule-divider-row ${rowKind}">${section.columns?.map((_, index) => `<td>${index === 0 ? htmlEscape(row[0]) : ""}</td>`).join("")}</tr>`;
           }
+          if (rowKind === "location-divider") return `<tr class="group-label-row"><td colspan="${section.columns?.length}">${htmlEscape(row[0])}</td></tr>`;
           if (rowKind === "group-label") {
             return `<tr class="group-label-row">${section.columns?.map((_, index) => `<td>${htmlEscape(row[index])}</td>`).join("")}</tr>`;
           }
@@ -503,6 +504,7 @@ function tableXml(columns: string[], rows: ExportCell[][], rowKinds?: ExportSect
           const textColor = rowKind === "full-divider" ? "0B5B83" : rowKind === "half-divider" ? "A66A00" : "5B6670";
           return `<w:tr>${columns.map((_, index) => tableCell(index === 0 ? row[0] : "", false, widths[index], { fill, textColor, bold: true })).join("")}</w:tr>`;
         }
+        if (rowKind === "location-divider") return `<w:tr>${mergedTableCell(row[0],columns.length,tableWidth,{bold:true,fill:"EDF3F5"})}</w:tr>`;
         if (rowKind === "group-label") {
           return `<w:tr>${columns.map((_, index) => tableCell(row[index], false, widths[index], { bold: index === 0 || index === columns.length - 1 })).join("")}</w:tr>`;
         }

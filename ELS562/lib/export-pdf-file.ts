@@ -67,7 +67,7 @@ export async function createExportPdf(document: ExportDocument, logo?: string): 
       autoTable(pdf, {
         columnStyles,
         startY: y + 5, margin: { left: margin, right: margin, top: margin, bottom: margin + 15 },
-        head: [section.columns.map(text)], body: section.rows?.length ? section.rows.map(row => section.columns!.map((_, index) => text(row[index]))) : [[{ content: "No rows found.", colSpan: section.columns.length }]],
+        head: [section.columns.map(text)], body: section.rows?.length ? section.rows.map((row,rowIndex) => section.rowKinds?.[rowIndex] === "location-divider" ? [{content:text(row[0]),colSpan:section.columns!.length}] : section.columns!.map((_, index) => text(row[index]))) : [[{ content: "No rows found.", colSpan: section.columns.length }]],
         theme: "grid", showHead: "everyPage", rowPageBreak: "avoid",
         styles: { fontSize: 8, cellPadding: 5, overflow: "linebreak", lineColor: [215, 224, 228], lineWidth: 0.4, valign: "top", textColor: [15, 42, 49] },
         headStyles: { fillColor: [237, 243, 245], textColor: [15, 42, 49], fontStyle: "bold" },

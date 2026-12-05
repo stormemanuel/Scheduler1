@@ -1,5 +1,6 @@
 "use client";
 
+import {groupCallsByWorkLocation} from '@/lib/work-location-groups';
 import {replacementAreaPreset,replacementAreaFields} from '@/lib/replacement-area';
 
 import {dayCrewDivider} from '@/lib/day-crew-summary';
@@ -2878,6 +2879,7 @@ function crewSheetRolePriority(roleName: string | null | undefined) {
 }
 
 type CrewSheetSortItem = {
+  workLocation?: string;
   date: string;
   crewName: string;
   startTime: string;
@@ -2891,7 +2893,8 @@ type CrewSheetSortItem = {
 function compareCrewSheetRows(a: CrewSheetSortItem, b: CrewSheetSortItem) {
   const dateCompare = a.date.localeCompare(b.date);
   if (dateCompare) return dateCompare;
-
+  const locationCompare = safeText(a.workLocation).localeCompare(safeText(b.workLocation));
+  if (locationCompare) return locationCompare;
   const startCompare = timeSortValue(a.startTime) - timeSortValue(b.startTime);
   if (startCompare) return startCompare;
   const replacementCompare = onsiteReplacementRank(a.roleName) - onsiteReplacementRank(b.roleName);
@@ -9247,6 +9250,7 @@ function EventsClientInner({
         if (!callAssignments.length) {
           return [{
             date: currentDate,
+            workLocation: workLocation(selectedShow,call),
             crewName: "zzzz-no-crew",
             startTime: call.start_time || "",
             endTime: call.end_time || "",
@@ -9264,6 +9268,7 @@ function EventsClientInner({
           const crewName = crew?.name || assignment.crew_id;
           return {
             date: currentDate,
+            workLocation: workLocation(selectedShow,call),
             crewName,
             startTime: assignmentStart(assignment, call),
             endTime: assignmentEnd(assignment, call),
@@ -9286,15 +9291,22 @@ function EventsClientInner({
       }).sort(compareCrewSheetRows);
 
       const rows: ExportCell[][] = [];
-      const rowKinds: Array<"data" | "day-divider"> = [];
+      const rowKinds: Array<"data" | "day-divider" | "location-divider"> = [];
       let activeDate = "";
+      let activeLocation = "";
       sortedRowItems.forEach((item) => {
         if (item.date !== activeDate) {
           activeDate = item.date;
+          activeLocation = "";
           rows.push(includeEmail
             ? ["", formatFullDate(item.date), "", "", "", "", ""]
             : ["", formatFullDate(item.date), "", "", "", ""]);
           rowKinds.push("day-divider");
+        }
+        if (activeLocation !== item.workLocation) {
+          activeLocation = item.workLocation;
+          rows.push([`WORK LOCATION: ${activeLocation}`,...Array(includeEmail?6:5).fill("")]);
+          rowKinds.push("location-divider");
         }
         rows.push(item.row);
         rowKinds.push("data");
@@ -9311,16 +9323,12 @@ function EventsClientInner({
       };
     });
 
-    const daySeparatedSections: ExportDocument["sections"] = visibleLaborDays.map((day): ExportDocument["sections"][number] => {
-      const dayCalls = displayCalls
-        .filter((item) => item.day.id === day.id)
-        .map((item) => item.call)
-        .sort((a, b) => onsiteReplacementRank(a.role_name)-onsiteReplacementRank(b.role_name) || boothLabel(a.area).localeCompare(boothLabel(b.area)) || a.start_time.localeCompare(b.start_time) || safeText(a.role_name).localeCompare(safeText(b.role_name)));
-
+    const daySectionsById = new Map<string, ExportDocument["sections"]>();
+    const buildLocationDaySection = (day: LaborDayRecord, dayCalls: SubCallRecord[], locationLabel: string): ExportDocument["sections"][number] => {
       if (!dayCalls.length) {
         return {
           heading: `${day.labor_date}${day.label ? ` - ${day.label}` : ""}`,
-          subheading: "No sub-calls for this day.",
+          subheading: `WORK LOCATION: ${locationLabel} — No sub-calls for this day.`,
           accentColor: "#17313b",
           paragraphs: ["No sub-calls for this day."],
         };
@@ -9370,13 +9378,19 @@ function EventsClientInner({
 
       return {
         heading: `${day.labor_date}${day.label ? ` - ${day.label}` : ""}`,
-        subheading: `${uniqueAreas.length ? `${uniqueAreas.join(", ")} • ` : ""}${dayCalls.length} sub-call${dayCalls.length === 1 ? "" : "s"} • ${assignedTotal}/${neededTotal || 0} assigned`,
+        subheading: `WORK LOCATION: ${locationLabel} • ${uniqueAreas.length ? `${uniqueAreas.join(", ")} • ` : ""}${dayCalls.length} sub-call${dayCalls.length === 1 ? "" : "s"} • ${assignedTotal}/${neededTotal || 0} assigned`,
         accentColor: "#17313b",
         columns: includeEmail
           ? ["Name", "Subgroup / Area", "Times", "Position", "Contact Number", "Email", "Status", "Notes"]
           : ["Name", "Subgroup / Area", "Times", "Position", "Contact Number", "Status", "Notes"],
         rows: dayCrewListSort === "time" ? sortDayCrewRowsByTime(rows) : rows,
       };
+    };
+    const daySeparatedSections: ExportDocument["sections"] = visibleLaborDays.flatMap(day=>{
+      const calls=displayCalls.filter(item=>item.day.id===day.id).map(item=>item.call).sort((a,b)=>onsiteReplacementRank(a.role_name)-onsiteReplacementRank(b.role_name)||boothLabel(a.area).localeCompare(boothLabel(b.area))||a.start_time.localeCompare(b.start_time));
+      const groups=groupCallsByWorkLocation(selectedShow,calls);
+      const sections=groups.length?groups.map(group=>buildLocationDaySection(day,group.calls,group.location)):[buildLocationDaySection(day,[],workLocation(selectedShow,{}))];
+      daySectionsById.set(day.id,sections);return sections;
     });
 
     let sections: ExportDocument["sections"] = (eventDisplayMode === "booth"
@@ -9389,11 +9403,14 @@ function EventsClientInner({
         if (coordinatorUserId && !entries.length) return [];
         const divider = dayCrewDivider(selectedShow.name, formatFullDate(day.labor_date), entries);
         if (crewListPageMode === "headers") return [divider];
-        const daySection = daySeparatedSections[index];
-        if (eventDisplayMode !== "booth" || !daySection.rows?.length) return [divider, daySection];
-        const groups = new Map<string, ExportCell[][]>();
-        for (const row of daySection.rows) {if (!row.some(value=>String(value??'').trim()))continue;const area=String(row[1]||"Area TBD");groups.set(area,[...(groups.get(area)||[]),row.filter((_,column)=>column!==1)]);}
-        return [divider,...replacementSectionsLast([...groups.entries()].map(([area,rows])=>({heading:area,subheading:formatFullDate(day.labor_date),columns:daySection.columns?.filter((_,column)=>column!==1),rows})))];
+        const daySections = daySectionsById.get(day.id)||[];
+        if (eventDisplayMode !== "booth") return [divider,...daySections];
+        return [divider,...daySections.flatMap(daySection=>{
+          if (!daySection.rows?.length)return [daySection];
+          const groups = new Map<string, ExportCell[][]>();
+          for (const row of daySection.rows) {if (!row.some(value=>String(value??'').trim()))continue;const area=String(row[1]||"Area TBD");groups.set(area,[...(groups.get(area)||[]),row.filter((_,column)=>column!==1)]);}
+          return replacementSectionsLast([...groups.entries()].map(([area,rows])=>({heading:area,subheading:`${formatFullDate(day.labor_date)} • ${daySection.subheading||""}`,columns:daySection.columns?.filter((_,column)=>column!==1),rows})));
+        })];
       });
     }
 
