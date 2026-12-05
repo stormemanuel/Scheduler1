@@ -45,7 +45,8 @@
     "test:sign-in-spaces": "node tests/sign-in-spaces.cjs",
     "test:call-time-leads": "node tests/call-time-leads.cjs",
     "test:call-time-leads-browser": "node tests/call-time-leads-browser.cjs",
-    "test:day-crew-sort": "node tests/day-crew-sort.cjs"
+    "test:day-crew-sort": "node tests/day-crew-sort.cjs",
+    "test:day-crew-summary": "node tests/day-crew-summary.cjs"
   },
   "dependencies": {
     "@supabase/ssr": "0.5.2",

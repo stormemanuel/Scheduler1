@@ -25,11 +25,12 @@ export async function createExportPdf(document: ExportDocument, logo?: string): 
     autoTable(pdf, { startY: y, margin: { left: margin, right: margin, bottom: margin + 15 }, theme: "plain", body: document.meta.filter(([, value]) => text(value)).map(([label, value]) => [label, text(value)]), styles: { fontSize: 9, cellPadding: 3, overflow: "linebreak" }, columnStyles: { 0: { cellWidth: 95, fontStyle: "bold" } } });
     y = (pdf as typeof pdf & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 12;
   }
-  for (const section of document.sections) {
+  for (const [sectionIndex, section] of document.sections.entries()) {
+    if (sectionIndex > 0 && (section.pageBreakBefore || document.sections[sectionIndex - 1].pageBreakAfter)) {pdf.addPage();y=margin;}
     ensureSpace(65);
-    if (section.heading) write(section.heading, 12, true);
-    if (section.subheading) write(section.subheading, 9);
-    for (const paragraph of section.paragraphs || []) { write(paragraph, 10); y += 5; }
+    if (section.heading) write(section.heading, section.dayDivider ? 20 : 12, true);
+    if (section.subheading) write(section.subheading, section.dayDivider ? 16 : 9);
+    for (const paragraph of section.paragraphs || []) { write(paragraph, section.dayDivider ? 13 : 10); y += 5; }
     if (section.columns?.length) {
       const columnStyles = document.pdfOrientation === "portrait" ? Object.fromEntries(section.columns.map((column, index) => {
         const weight = (name: string) => /date|time/i.test(name) ? 1.8 : /name|notes|email/i.test(name) ? 1.4 : /area|subgroup/i.test(name) ? 1.3 : /contact|phone/i.test(name) ? 1.2 : 1;
