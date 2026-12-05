@@ -2892,10 +2892,10 @@ function compareCrewSheetRows(a: CrewSheetSortItem, b: CrewSheetSortItem) {
   const dateCompare = a.date.localeCompare(b.date);
   if (dateCompare) return dateCompare;
 
-  const replacementCompare = onsiteReplacementRank(a.roleName) - onsiteReplacementRank(b.roleName);
-  if (replacementCompare) return replacementCompare;
   const startCompare = timeSortValue(a.startTime) - timeSortValue(b.startTime);
   if (startCompare) return startCompare;
+  const replacementCompare = onsiteReplacementRank(a.roleName) - onsiteReplacementRank(b.roleName);
+  if (replacementCompare) return replacementCompare;
 
   // Keep the primary role for this booth/area above one-off helper/floater roles.
   const frequencyCompare = b.roleFrequency - a.roleFrequency;
