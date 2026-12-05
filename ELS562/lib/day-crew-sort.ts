@@ -1,8 +1,9 @@
 import type {ExportCell,ExportSection} from './export-documents';
 import {crewCallMinutes} from './crew-call-highlights';
-export function onsiteReplacementRank(value:unknown){return /^(?:on site|onsite) (?:replacement|standby)$/.test(String(value||'').toLowerCase().replace(/[-_]+/g,' ').replace(/\s+/g,' ').trim())?1:0;}
+// Keep the two replacement groups together after booked working positions.
+export function onsiteReplacementRank(value:unknown){const role=String(value||'').toLowerCase().replace(/[-_]+/g,' ').replace(/\s+/g,' ').trim();return /^(?:on site|onsite) (?:replacement|standby)$/.test(role)?1:/^(?:call next replacement|on call replacement|on call standby|replacement standby)$/.test(role)?2:0;}
 export function replacementSectionsLast(sections:ExportSection[]){
- const rank=(section:ExportSection)=>{const index=section.columns?.findIndex(column=>/position|role/i.test(column))??-1;const rows=(section.rows||[]).filter((row,i)=>(!section.rowKinds?.[i]||section.rowKinds[i]==='data')&&row.some(value=>String(value??'').trim()));return rows.length&&rows.every(row=>onsiteReplacementRank(row[index]))?1:0;};
+ const rank=(section:ExportSection)=>{const index=section.columns?.findIndex(column=>/position|role/i.test(column))??-1;const rows=(section.rows||[]).filter((row,i)=>(!section.rowKinds?.[i]||section.rowKinds[i]==='data')&&row.some(value=>String(value??'').trim()));return rows.length&&rows.every(row=>onsiteReplacementRank(row[index]))?Math.min(...rows.map(row=>onsiteReplacementRank(row[index]))):0;};
  return [...sections].sort((a,b)=>rank(a)-rank(b));
 }
 /** Sort individual crew rows so assignment-specific call times control check-in order. */

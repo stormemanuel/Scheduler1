@@ -1,5 +1,7 @@
 "use client";
 
+import {replacementAreaPreset,replacementAreaFields} from '@/lib/replacement-area';
+
 import {dayCrewDivider} from '@/lib/day-crew-summary';
 import {sortDayCrewRowsByTime,onsiteReplacementRank,replacementSectionsLast} from '@/lib/day-crew-sort';
 import {highlightCrewCallTimes} from '@/lib/crew-call-highlights';
@@ -15384,7 +15386,7 @@ function EventsClientInner({
               );
             })() : null}
             <div className="grid grid-2">
-              <label className="field"><span>Area</span><input value={callForm.area} onChange={(e) => setCallForm((c) => ({ ...c, area: e.target.value }))} placeholder="Exhibitor, area, general session, breakouts..." /></label>
+              <label className="field"><span>Area</span><select aria-label="Area preset" value={replacementAreaPreset(callForm.area)} onChange={event=>{const preset=event.target.value as "onsite" | "call_next" | "";setCallForm(current=>({...current,...(preset?replacementAreaFields(preset):{area:"",...(replacementAreaPreset(current.area)?{role_name:"",master_rate_id:""}:{})})}));}}><option value="">Custom area / booth</option><option value="onsite">Onsite Replacement</option><option value="call_next">Call Next Replacement</option></select>{!replacementAreaPreset(callForm.area)?<input aria-label="Area name" value={callForm.area} onChange={event=>{const area=event.target.value,preset=replacementAreaPreset(area);setCallForm(current=>({...current,...(preset?replacementAreaFields(preset):{area})}));}} placeholder="Exhibitor, area, general session, breakouts..." />:<small>Position is selected automatically. Replacement groups appear after regular crew on day and booth lists.</small>}</label>
               <label className="field"><span>Booth</span><input value={callForm.booth_number} onChange={(e) => setCallForm((c) => ({ ...c, booth_number: e.target.value }))} placeholder="106, 2147, TBD..." /></label>
               <label className="field"><span>Work location for selected days / shifts</span><input value={callForm.location} onChange={(e) => setCallForm((c) => ({ ...c, location: e.target.value }))} placeholder="Venue name + full address; blank uses event location" /><span className="small muted">Shown under every scheduled shift. Select only the dates working at this site; leave other dates at the main event location.</span></label>
               <label className="checkbox-line" style={{ alignSelf: "end" }}>
@@ -15432,7 +15434,9 @@ function EventsClientInner({
               <label className="field">
                 <span>Position</span>
                 <select
+                  aria-label="Sub-call position"
                   value={selectedCallPosition?.id || callForm.master_rate_id || ""}
+                  disabled={Boolean(replacementAreaPreset(callForm.area))}
                   onChange={(e) => {
                     const option = subCallPositionOptions.find((item) => item.id === e.target.value);
                     setCallForm((current) => ({
@@ -15458,6 +15462,7 @@ function EventsClientInner({
                 <span>Manual role name</span>
                 <input
                   value={callForm.role_name}
+                  disabled={Boolean(replacementAreaPreset(callForm.area))}
                   onChange={(event) => setCallForm((current) => ({ ...current, role_name: event.target.value, master_rate_id: "" }))}
                   placeholder="Type a role if it is not in the list yet"
                 />
