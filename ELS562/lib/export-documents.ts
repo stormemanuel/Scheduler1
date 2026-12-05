@@ -213,6 +213,15 @@ function buildExportHtml(document: ExportDocument) {
   const meta = document.meta?.filter(([, value]) => asText(value)).map(([label, value]) => `
       <dt>${htmlEscape(label)}</dt><dd>${htmlEscape(value)}</dd>`).join("") ?? "";
   const sections = document.sections.map((section, sectionIndex) => {
+    if (section.dayDivider) {
+      const paragraphs=section.paragraphs||[],times=paragraphs.slice(4,-1);
+      return `<section class="day-divider-cover" style="${sectionIndex>0?"break-before:page;page-break-before:always;":""}${sectionIndex<document.sections.length-1?"break-after:page;page-break-after:always;":""}">
+        <div class="divider-brand">EMANUEL LABOR SERVICES</div><div class="divider-label">DAILY LABOR</div>
+        <h1 style="font-size:${Math.min(34,Math.max(12,4000/Math.max(1,asText(section.heading).length)))}px">${htmlEscape(section.heading)}</h1><h2>${htmlEscape(asText(section.subheading).replace(/^LABOR\s*[—-]\s*/i,""))}</h2>
+        <div class="divider-totals">${htmlEscape(paragraphs[0])}</div><div class="divider-blocks">${htmlEscape(paragraphs[1])}</div><p class="divider-other">${htmlEscape(paragraphs[2])}</p>
+        <strong class="divider-call-label">CALL TIMES / CREW COUNTS</strong><div class="divider-times" style="grid-template-columns:repeat(${Math.min(6,Math.max(2,Math.ceil(times.length/9)))},1fr);font-size:${Math.min(16,120/Math.max(1,Math.ceil(times.length/Math.min(6,Math.max(2,Math.ceil(times.length/9)))))/1.3)}px">${times.map(value=>`<span>${htmlEscape(value)}</span>`).join("")}</div>
+        <p class="divider-note">${htmlEscape(paragraphs.at(-1))}</p><table><thead><tr>${section.columns?.map(label=>`<th>${htmlEscape(label)}</th>`).join("")}</tr></thead><tbody>${section.rows?.map(row=>`<tr>${row.map(value=>`<td>${htmlEscape(value)}</td>`).join("")}</tr>`).join("")}</tbody></table></section>`;
+    }
     const rawAccentColor = /^#[0-9a-f]{6}$/i.test(asText(section.accentColor)) ? asText(section.accentColor) : "#17313b";
     const accentBackground = softAccentBackground(rawAccentColor);
     const paragraphs = section.paragraphs?.filter((item) => asText(item)).map((item) => `<p>${htmlEscape(item)}</p>`).join("") ?? "";
@@ -301,6 +310,19 @@ function buildExportHtml(document: ExportDocument) {
   .screen-actions { position: sticky; top: 0; z-index: 20; display: flex; justify-content: flex-end; gap: 10px; margin: -24px -24px 18px; padding: 10px 24px; background: rgba(255,255,255,.96); border-bottom: 1px solid #d7e0e4; }
   .screen-actions button { border: 0; border-radius: 10px; padding: 10px 14px; font: inherit; font-weight: 700; cursor: pointer; background: #17313b; color: #fff; }
   .screen-actions button.secondary { background: #eef3f5; color: #17313b; }
+  .day-divider-cover {box-sizing:border-box;height:9.8in;position:relative;padding:0;margin:0;text-align:center;break-inside:avoid;page-break-inside:avoid;}
+  .divider-brand {position:absolute;top:0;right:0;font-size:10px;font-weight:bold;}
+  .divider-label {position:absolute;top:6%;width:100%;font-size:16px;font-weight:bold;letter-spacing:2px;}
+  .day-divider-cover h1 {position:absolute;top:13%;width:100%;font-size:34px;line-height:1.12;margin:0;}
+  .day-divider-cover h2 {position:absolute;top:30%;width:100%;font-size:27px;margin:0;border-bottom:2px solid #61747a;padding-bottom:14px;}
+  .divider-totals {position:absolute;top:38%;width:100%;font-size:24px;font-weight:bold;}
+  .divider-blocks {position:absolute;top:43%;width:100%;font-size:19px;font-weight:bold;}
+  .divider-other {position:absolute;top:47%;width:100%;font-size:11px;margin:0;}
+  .divider-call-label {position:absolute;top:51%;left:0;width:100%;}
+  .divider-times {position:absolute;top:55%;width:100%;height:14%;display:grid;align-content:start;gap:4px;}
+  .divider-note {position:absolute;top:70%;width:100%;font-size:9px;text-align:left;margin:0;}
+  .day-divider-cover table {position:absolute;top:76%;width:100%;font-size:10px;text-align:left;margin:0;}
+  .day-divider-cover td {height:17px;padding:4px;}
   @media print {
     body { margin: 0; }
     thead { display: table-header-group; }
@@ -322,7 +344,7 @@ function buildExportHtml(document: ExportDocument) {
     <button type="button" class="secondary" onclick="if(window.opener && !window.opener.closed){window.close()}else if(history.length>1){history.back()}else{location.href='/events'}">Back to ELS Scheduler</button>
     <button type="button" onclick="window.print()">Print / save PDF</button>
   </div>
-  <div class="header header-with-logo">
+  <div class="header header-with-logo"${document.sections[0]?.dayDivider ? ' style="display:none"' : ""}>
     <div class="header-copy">
       <h1>${htmlEscape(document.title)}</h1>
       ${document.subtitle ? `<div class="subtitle">${htmlEscape(document.subtitle)}</div>` : ""}
@@ -557,6 +579,7 @@ function buildDocumentXml(document: ExportDocument) {
   const meta = document.meta?.filter(([, value]) => asText(value)).map(([label, value]) => paragraph(`${asText(label)}: ${asText(value)}`, false, 20)).join("") ?? "";
   const sections = document.sections.map((section, index) => {
     const before = index > 0 && (section.pageBreakBefore || document.sections[index - 1].pageBreakAfter) ? '<w:p><w:r><w:br w:type="page"/></w:r></w:p>' : "";
+    if (section.dayDivider) {const parts=section.paragraphs||[];return before + [paragraph("DAILY LABOR",true,28),paragraph(section.heading,true,64),paragraph(asText(section.subheading).replace(/^LABOR\s*[—-]\s*/i,""),true,48),...parts.slice(0,4).map((value,index)=>paragraph(value,index<2,index===0?32:22)),paragraph(parts.slice(4,-1).join("    "),false,18),paragraph(parts.at(-1),false,16),tableXml(section.columns||[],section.rows||[])].join("");}
     if (document.layout === "call-sheet") return before + callSheetSectionXml(section);
     return before + [
       section.heading ? paragraph(section.heading, true, 28, { keepNext: true, color: wordColorValue(section.accentColor) }) : "",
@@ -574,7 +597,7 @@ function buildDocumentXml(document: ExportDocument) {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
   <w:body>
-    ${documentHeaderTableXml(document, meta, wideTable)}
+    ${document.sections[0]?.dayDivider ? "" : documentHeaderTableXml(document, meta, wideTable)}
     ${paragraph("")}
     ${sections}
     <w:sectPr>${pageSize}<w:pgMar w:top="540" w:right="540" w:bottom="540" w:left="540" w:header="540" w:footer="540" w:gutter="0"/></w:sectPr>

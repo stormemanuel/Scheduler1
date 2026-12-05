@@ -1,4 +1,4 @@
-import type { ExportDocument, ExportCell } from "@/lib/export-documents";
+import type { ExportDocument, ExportCell, ExportSection } from "@/lib/export-documents";
 
 const text = (value: ExportCell) => String(value ?? "").replace(/[–—]/g, "-").replace(/•/g, " | ").replace(/[“”]/g, '"').replace(/[‘’]/g, "'").trim();
 
@@ -16,6 +16,31 @@ export async function createExportPdf(document: ExportDocument, logo?: string): 
     const lines = pdf.splitTextToSize(text(value), availableWidth) as string[];
     for (const line of lines) { ensureSpace(size * 1.4); pdf.text(line, margin, y + size); y += size * 1.4; }
   }
+  function drawDayDivider(section: ExportSection) {
+    const center = width / 2, usable = width - margin * 2;
+    pdf.setTextColor(15,42,49);
+    if (logo && document.showLogo !== false) pdf.addImage(logo,"PNG",width-margin-100,margin,100,27);
+    pdf.setFont("helvetica","bold");pdf.setFontSize(14);pdf.text("DAILY LABOR",center,height*.09,{align:"center"});
+    let size=34, lines:string[]=[];
+    do {pdf.setFontSize(size);lines=pdf.splitTextToSize(text(section.heading),usable) as string[];if(lines.length<=3)break;size-=1;} while(size>8);
+    pdf.text(lines,center,height*.16,{align:"center",lineHeightFactor:1.15});
+    const date=text(section.subheading).replace(/^LABOR\s*-\s*/i,"");
+    pdf.setFontSize(26);pdf.text(date,center,height*.31,{align:"center",maxWidth:usable});
+    pdf.setDrawColor(90,105,110);pdf.line(margin,height*.345,width-margin,height*.345);
+    const paragraphs=(section.paragraphs||[]).map(text);
+    pdf.setFontSize(20);pdf.text(paragraphs[0]||"",center,height*.39,{align:"center"});
+    pdf.setFontSize(16);pdf.text(paragraphs[1]||"",center,height*.43,{align:"center"});
+    pdf.setFont("helvetica","normal");pdf.setFontSize(11);pdf.text(paragraphs[2]||"",center,height*.46,{align:"center"});
+    pdf.setFont("helvetica","bold");pdf.setFontSize(13);pdf.text("CALL TIMES / CREW COUNTS",center,height*.505,{align:"center"});
+    const times=paragraphs.slice(4,-1),columns=Math.min(6,Math.max(2,Math.ceil(times.length/9))),rows=Math.max(1,Math.ceil(times.length/columns));
+    const timeSize=Math.min(13,height*.135/rows/1.3),columnWidth=usable/columns;
+    pdf.setFont("helvetica","normal");pdf.setFontSize(timeSize);
+    times.forEach((value,index)=>pdf.text(value,margin+columnWidth*(index%columns+.5),height*.54+Math.floor(index/columns)*timeSize*1.3,{align:"center"}));
+    pdf.setFontSize(8);pdf.text(pdf.splitTextToSize(paragraphs.at(-1)||"",usable),margin,height*.70);
+    autoTable(pdf,{startY:height*.75,margin:{left:margin,right:margin,top:margin,bottom:margin},head:[section.columns||[]],body:(section.rows||[]).map(row=>row.map(text)),theme:"grid",styles:{fontSize:9,cellPadding:4,minCellHeight:height*.024,textColor:[15,42,49]},headStyles:{fillColor:[237,243,245],textColor:[15,42,49]}});
+    y=height-margin-15;
+  }
+  if (!document.sections[0]?.dayDivider) {
   const logoWidth = 135, logoHeight = logoWidth * 231 / 857;
   if (logo && document.showLogo !== false) pdf.addImage(logo, "PNG", width - margin - logoWidth, y, logoWidth, logoHeight);
   write(document.title, 15, true, logo && document.showLogo !== false ? width - margin * 2 - logoWidth - 15 : width - margin * 2);
@@ -25,8 +50,10 @@ export async function createExportPdf(document: ExportDocument, logo?: string): 
     autoTable(pdf, { startY: y, margin: { left: margin, right: margin, bottom: margin + 15 }, theme: "plain", body: document.meta.filter(([, value]) => text(value)).map(([label, value]) => [label, text(value)]), styles: { fontSize: 9, cellPadding: 3, overflow: "linebreak" }, columnStyles: { 0: { cellWidth: 95, fontStyle: "bold" } } });
     y = (pdf as typeof pdf & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 12;
   }
+  }
   for (const [sectionIndex, section] of document.sections.entries()) {
     if (sectionIndex > 0 && (section.pageBreakBefore || document.sections[sectionIndex - 1].pageBreakAfter)) {pdf.addPage();y=margin;}
+    if (section.dayDivider) {drawDayDivider(section);continue;}
     ensureSpace(65);
     if (section.heading) write(section.heading, section.dayDivider ? 20 : 12, true);
     if (section.subheading) write(section.subheading, section.dayDivider ? 16 : 9);
