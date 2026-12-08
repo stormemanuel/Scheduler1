@@ -764,7 +764,7 @@ function applyTemplate(template: string, values: Record<string, string>) {
 function cleanReminderBody(value: string) {
   return formatReminderDetails(safeText(value)
     .replace(/Meet up here:\s*([^\n]+)/gi, "Meet-up: $1")
-    // Older reminders used different work-area labels; retain the actual area name.
+    // Normalize older work-area labels before the shared formatter removes them.
     .replace(/^(?:Your assigned work area|Area you're assigned to|Your assigned area):[ \t]*\n[ \t]*([^\n]+)$/gim, "Your assigned area: $1")
     .replace(/^(?:Your assigned work area|Area you're assigned to):[ \t]*([^\n]+)$/gim, "Your assigned area: $1")
     .replace(/^Booth:[ \t]*(.+)$/gim, "Your assigned area: Booth $1")
@@ -889,7 +889,7 @@ const updatedScheduleNotice = "*****UPDATED SCHEDULE PLEASE CONFIRM CHANGES*****
 const scheduleLateHourlyDisclaimer = "If anyone is 15 minutes late or more, that shift will be paid hourly.";
 const onSiteReplacementSummary = "On-site Replacement: You must be onsite and at the listed meet-up location on time, ready to work. If you are not used, you will receive a flat $50 show-up payment. If you are used to replace a scheduled crew member, the $50 show-up payment is waived and you will be paid the rate for the shift and position you work.";
 const defaultScheduleTemplate = compactScheduleNotes(`Hi {first_name} – {show_name}\n\n{location}\n\nMeet-up Location: {meet_up_location}\n\nPosition: {position}\n{area_line}\nRate: {rate}\n{po_line}\n\nSchedule:\n{schedule}\n\n{replacement_summary}\n\n${scheduleDateDisclaimer}\n\n${scheduleLateHourlyDisclaimer}\n\nAttire: Black polo, black pants, and black shoes. Please arrive clean, well-groomed, and professionally presented.\n\nCoordinator: {coordinator_name}\nEmanuel Labor Services\n\n{project_manager_line}\n\n{crew_lead_line}\n\nPlease confirm.`);
-const defaultReminderTemplate = "Hi {first_name}, quick confirmation for {show_name}.\n\n{next_call_sentence}\n\n{meet_up_section}\n\n{booth_line}\n\nPlease bring a screwdriver and crescent wrench.\n\nPlease reply confirmed.\n\n{crew_lead_section}\n\nCoordinator: {coordinator_name}\nEmanuel Labor Services";
+const defaultReminderTemplate = "Hi {first_name}, quick confirmation for {show_name}.\n\n{next_call_sentence}\n\n{meet_up_section}\n\nPlease bring a screwdriver and crescent wrench.\n\nPlease reply confirmed.\n\n{crew_lead_section}\n\nCoordinator: {coordinator_name}\nEmanuel Labor Services";
 const defaultDayOfReminderTemplate = arrivalReminderTemplate;
 const defaultDailyAfterFirstDayTemplate = arrivalReminderTemplate;
 
@@ -1276,15 +1276,11 @@ function valuesForSpecificCall(
 ) {
   const boothMeetup = callMeetAtBooth(row.call) ? callBoothMeetupLocation(row.call) : "";
   const meetUpLocation = workMeetup(show, row.call, parseEventMeta(show.notes).meet_up_location || "Confirm with coordinator", boothMeetup);
-  const booth = scheduleBoothNumber(row.call);
-  const boothLabel = booth && !/^(?:booth\s+)?tbd$/i.test(booth.trim()) ? `Booth ${safeText(booth).replace(/^booth\s+/i, "")}` : "";
-  const rawArea = boothLabel || safeText(row.call.area);
-  const areaLabel = /^(?:TBD|Booth TBD|Area TBD|Imported Call)$/i.test(rawArea) ? "" : rawArea;
   return {
     ...baseValues,
     next_call: `${formatDate(row.day.labor_date)} ${assignmentTimeRange(row.assignment, row.call)}`,
     next_call_sentence: `Call: ${formatReminderDate(row.day.labor_date)} · ${assignmentTimeRange(row.assignment, row.call)}\nLocation: ${workLocation(show, row.call)}`,
-    booth_line: areaLabel ? `Area: ${areaLabel}` : "",
+    booth_line: "",
     meet_up_section: meetUpLocation ? `Meet-up: ${meetUpLocation}` : "",
     meet_up_location: meetUpLocation,
     crew_lead_section: locationCrewLeadSection(show,row.call,parseEventMeta(show.notes)),

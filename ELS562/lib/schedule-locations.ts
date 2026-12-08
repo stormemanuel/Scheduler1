@@ -45,6 +45,8 @@ export function normalizeReminderLocationGreeting(template: string) {
 }
 
 export function formatReminderDetails(value: string) {
+  // Reminders identify where to meet; area/booth assignments belong on the full schedule.
+  value = value.replace(/^[ \t]*(?:Area|Booth|Your assigned area|Your assigned work area|Area you're assigned to):[^\r\n]*(?:\r?\n|$)/gim, "");
   // Structured arrival reminders already contain their tools and confirmation footer.
   if (/^★ IMPORTANT NOTES$/m.test(value)) return value
     .replace(/^(?:Call|Your Shift):[ \t]*(?:\n[ \t]*)*/gim, "Your Shift: ")

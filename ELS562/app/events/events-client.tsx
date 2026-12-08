@@ -503,7 +503,7 @@ Emanuel Labor Services
 {crew_lead_line}
 
 Please confirm.`);
-const defaultReminderTemplate = "Hi {first_name}, quick confirmation for {show_name}.\n\n{next_call_sentence}\n\n{meet_up_section}\n\n{booth_line}\n\nPlease bring a screwdriver and crescent wrench.\n\nPlease reply confirmed.\n\nCoordinator: {coordinator_name}\nEmanuel Labor Services";
+const defaultReminderTemplate = "Hi {first_name}, quick confirmation for {show_name}.\n\n{next_call_sentence}\n\n{meet_up_section}\n\nPlease bring a screwdriver and crescent wrench.\n\nPlease reply confirmed.\n\nCoordinator: {coordinator_name}\nEmanuel Labor Services";
 const defaultEventInvoiceMessage = `Hi {first_name}, please send your invoice to Storm@emanuel-labor-services.com
 
 Bill to:
