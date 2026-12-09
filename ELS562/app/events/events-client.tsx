@@ -11533,7 +11533,7 @@ function EventsClientInner({
     if (allMatchingDays && !data?.message) {
       setMsg({ kind: "success", text: `Crew member removed from ${removed.size} sub-call day${removed.size === 1 ? "" : "s"}.` });
     }
-    void refreshSelectedEventData(selectedShowId, { silent: true });
+    await refreshSelectedEventData(selectedShowId, { silent: true });
   }
 
   async function saveShow() {

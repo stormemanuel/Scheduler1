@@ -1,3 +1,4 @@
+import { preserveRemovedShift } from "@/lib/preserve-removed-shift";
 import { NextResponse } from "next/server";
 import { createSupabaseAdminClient, createSupabaseServerClient, findCrewAssignmentConflict, recordRemovedAssignmentsAndCancelQueue } from "@/lib/supabase-server";
 import { normalizeRole } from "@/lib/auth";
@@ -321,6 +322,11 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
       .map((row: { id?: string | null }) => String(row.id || ""))
       .filter(Boolean))];
     if (!assignmentIds.length) assignmentIds = [id];
+  }
+  try {
+    for (const assignmentId of assignmentIds) await preserveRemovedShift(admin, assignmentId);
+  } catch (error) {
+    return NextResponse.json({ message: error instanceof Error ? error.message : "Could not preserve the removed shift. Refresh and try again." }, { status: 409 });
   }
   const cancellation = await recordRemovedAssignmentsAndCancelQueue(admin, {
     assignmentIds,
