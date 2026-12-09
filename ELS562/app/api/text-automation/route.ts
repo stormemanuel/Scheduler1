@@ -1,3 +1,5 @@
+import {dayBeforeState,loadDayBeforeHistory,type ReminderHistory} from '@/lib/day-before-coverage';
+import {loadArrivalRoster,ArrivalAccessError} from '@/lib/arrival-service';
 import {locationCrewLeadSection,locationCrewLeadSummary} from '@/lib/work-location-leads';
 import { revalidateArrivalQueue, validateArrivalQueueRows, isArrivalEta, type ArrivalQueueRow } from "@/lib/arrival-queue";
 import { areaDisplayLabel, scheduleAreaSummary } from "@/lib/area-display";
@@ -1578,7 +1580,7 @@ async function refreshActiveQueuedRemindersForCrew(
     const fresh = planBySender.get(senderName)?.get(`${crewId}|${reminderKey}`);
     if (!fresh) continue;
     const nextBody = safeText(fresh.body);
-    const nextScheduledFor = safeText(fresh.scheduled_for);
+    const nextScheduledFor = safeText(queued.reminder_key).includes("_requeue_coverage") ? safeText(queued.scheduled_for) : safeText(fresh.scheduled_for);
     if (!nextBody || !nextScheduledFor) continue;
     if (nextBody === safeText(queued.body) && nextScheduledFor === safeText(queued.scheduled_for)) continue;
     const { error } = await admin
@@ -2644,6 +2646,7 @@ export async function revalidateActiveEventMessageQueue(
     for (const row of activeRows) assignmentsByCrew.set(row.crew.id, [...(assignmentsByCrew.get(row.crew.id) || []), row]);
     const scheduleBySender = new Map<string, ReturnType<typeof nextScheduleByCrew>>();
     const reminderBySender = new Map<string, Map<string, ReminderPlanRow>>();
+    const coverageHistoryByDate = new Map<string, ReminderHistory[]>();
 
     for (const queued of rows) {
       const id = safeText(queued.id);
@@ -2691,6 +2694,10 @@ export async function revalidateActiveEventMessageQueue(
         continue;
       }
 
+      if(safeText(queued.reminder_key).includes("_requeue_coverage")&&reminderDate){
+        if(!coverageHistoryByDate.has(reminderDate))coverageHistoryByDate.set(reminderDate,await loadDayBeforeHistory(admin,showId,reminderDate));
+        if(dayBeforeState(crewId,reminderDate,coverageHistoryByDate.get(reminderDate)!).status==='sent'){cancelled+=await blockOutdatedQueueRows(admin,[id],"Blocked duplicate day-before reminder: this crew member already has a sent reminder for this date.");continue;}
+      }
       const senderName = safeText(queued.queued_by_name) || "Storm Leigh";
       let nextBody = "";
       let nextScheduledFor = safeText(queued.scheduled_for);
@@ -2710,15 +2717,19 @@ export async function revalidateActiveEventMessageQueue(
           reminderBySender.set(senderName, planMap);
         }
         const senderPlan = reminderBySender.get(senderName);
-        const fresh = senderPlan?.get(`${crewId}|${key}`);
+        let fresh = senderPlan?.get(`${crewId}|${key}`);
+        if(!fresh&&reminderFamily==='day_before'&&reminderDate){
+          const day=(bundle.days||[]).find(day=>day.labor_date.slice(0,10)===reminderDate);
+          if(day){const selectedKey=`${senderName}|selected_day_before|${day.id}`;if(!reminderBySender.has(selectedKey)){const selected=await buildSelectedDayReminderPlan(admin,settings,bundle,senderName,day.id,'day_before');reminderBySender.set(selectedKey,new Map(selected.map(row=>[`${row.crew_id}|${logicalReminderKey(row.reminder_key)}`,row])));}fresh=reminderBySender.get(selectedKey)?.get(`${crewId}|${key}`);}
+        }
         if (fresh?.result === "already_sent") {
           cancelled += await blockOutdatedQueueRows(admin, [id], "Blocked duplicate reminder: this reminder has already been sent.");
           continue;
         }
         if (fresh) {
           nextBody = safeText(fresh.body);
-          nextScheduledFor = safeText(fresh.scheduled_for);
-          nextReminderKey = safeText(fresh.reminder_key);
+          nextScheduledFor = safeText(queued.reminder_key).includes("_requeue_coverage") ? safeText(queued.scheduled_for) : safeText(fresh.scheduled_for);
+          nextReminderKey = safeText(queued.reminder_key).includes("_requeue_coverage") ? safeText(queued.reminder_key) : safeText(fresh.reminder_key);
         }
       } else if (messageType === "schedule") {
         if (!scheduleBySender.has(senderName)) {
@@ -3036,6 +3047,44 @@ export async function POST(request: Request) {
       });
     }
     const showId = safeText(body.show_id || body.settings?.show_id);
+    if (action === "day_before_coverage" || action === "send_missing_day_before") {
+      if (!showId) throw new Error("Choose an event.");
+      let roster: Awaited<ReturnType<typeof loadArrivalRoster>>;
+      try {roster=await loadArrivalRoster(admin,showId,auth.user.id);} catch(error) {if(error instanceof ArrivalAccessError)return NextResponse.json({message:error.message},{status:403});throw error;}
+      const bundle=await fetchShowBundle(admin,showId);
+      const today=todayInTimeZone(roster.timezone),tomorrow=addDays(today,1);
+      const dates=[...bundle.days].sort((a,b)=>a.labor_date.localeCompare(b.labor_date));
+      const day=body.labor_day_id?dates.find(day=>day.id===safeText(body.labor_day_id)):dates.find(day=>day.labor_date.slice(0,10)===tomorrow)||dates.find(day=>day.labor_date.slice(0,10)>=today)||dates.at(-1);
+      if(!day)throw new Error("No labor date is available for this event.");
+      const date=day.labor_date.slice(0,10),canSend=addDays(date,-1)===today;
+      if(action==="send_missing_day_before"&&!canSend)throw new Error("Day-before reminders can only be sent on the day before the selected labor date, in the event timezone.");
+      const config=await admin.from('show_text_automations').select('*').eq('show_id',showId).maybeSingle();if(config.error)throw new Error(config.error.message);
+      const settings=normalizeSettings({...config.data,timezone:roster.timezone},showId);
+      if(roster.deliveryMode==='resend_email')settings.sending_method='resend_email';
+      const scope=new Set(roster.rows.filter(row=>row.labor_date===date).map(row=>row.crew_id));
+      const plan=(await buildSelectedDayReminderPlan(admin,settings,bundle,senderNameForMessage(auth.user),day.id,'day_before')).filter(row=>scope.has(row.crew_id));
+      const readHistory=()=>loadDayBeforeHistory(admin,showId,date);
+      let history=await readHistory();const queue:QueueRow[]=[];
+      if(action==='send_missing_day_before'){
+        for(const row of plan){
+          const state=dayBeforeState(row.crew_id,date,history);if(!state.canQueue||row.result==='no_phone')continue;
+          const payload:QueueRow=stampRows([{show_id:showId,crew_id:row.crew_id,crew_name:row.crew_name,phone:row.phone,message_type:'reminder',reminder_key:`day_before_${date}_requeue_coverage`,scheduled_for:new Date().toISOString(),status:'scheduled',body:row.body}],auth.user,deliveryModeForSettings(settings,auth.user))[0];
+          const block=reminderSendBlockReason(payload,settings.timezone);if(block)continue;
+          const canonical=history.find(item=>item.crew_id===row.crew_id&&item.reminder_key===payload.reminder_key);
+          if(canonical&&!['cancelled','canceled','failed','schedule_outdated'].includes(String(canonical.status)))continue;
+          const write=(entry:QueueRow)=>canonical?admin.from('text_message_queue').update(entry).eq('id',canonical.id).eq('status',canonical.status).is('sent_at',null).select('*'):admin.from('text_message_queue').upsert([entry],{onConflict:'show_id,crew_id,message_type,reminder_key',ignoreDuplicates:true}).select('*');
+          let saved=await write(payload);
+          if(saved.error&&isMissingDeliveryModeColumns(saved.error.message)&&payload.delivery_mode!=='resend_email'){const {delivery_mode:_,...legacy}=payload;saved=await write(legacy);}
+          if(saved.error)throw new Error(saved.error.message);queue.push(...(saved.data||[]));
+        }
+        // Keep the same wrong-day/assignment guards used by the automatic sender.
+        await revalidateActiveEventMessageQueue(admin,[showId]);
+        history=await readHistory();
+      }
+      const rows=plan.map(row=>{const state=dayBeforeState(row.crew_id,date,history);const noContact=row.result==='no_phone';return {crew_id:row.crew_id,crew_name:row.crew_name,status:state.status==='missing'&&noContact?'no_contact':state.status,label:state.status==='missing'&&noContact?'No valid delivery contact':state.label,sent_at:state.row?.sent_at||null,scheduled_for:state.row?.scheduled_for||null,sender:state.row?.queued_by_name||'',body:row.body,eligible:state.canQueue&&!noContact&&canSend};});
+      return NextResponse.json({ok:true,rows,queue,dates:dates.map(day=>({id:day.id,labor_date:day.labor_date.slice(0,10)})),labor_day_id:day.id,labor_date:date,timezone:roster.timezone,can_send:canSend,message:action==='send_missing_day_before'?`${queue.length} missing day-before reminder${queue.length===1?'':'s'} queued due now. Sent, queued, sending and review messages were skipped.`:undefined});
+    }
+
     if (action === "load_cancellation_notices") {
       if (!showId) return NextResponse.json({ message: "show_id is required." }, { status: 400 });
       const { data, error } = await admin

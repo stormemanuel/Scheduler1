@@ -49,7 +49,9 @@
     "test:day-crew-summary": "node tests/day-crew-summary.cjs",
     "test:work-location-groups": "node tests/work-location-groups.cjs",
     "test:sign-in-options-browser": "node tests/sign-in-options-browser.cjs",
-    "test:crew-area-booth": "node tests/crew-area-booth.cjs"
+    "test:crew-area-booth": "node tests/crew-area-booth.cjs",
+    "test:day-before-coverage": "node tests/day-before-coverage.cjs",
+    "test:day-before-coverage-browser": "node tests/day-before-coverage-browser.cjs"
   },
   "dependencies": {
     "@supabase/ssr": "0.5.2",

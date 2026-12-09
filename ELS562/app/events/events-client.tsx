@@ -1,6 +1,7 @@
 "use client";
 
 import {groupCallsByWorkLocation} from '@/lib/work-location-groups';
+import {DayBeforeCoveragePanel} from '@/lib/ui/day-before-coverage-panel';
 import {replacementAreaPreset,replacementAreaFields} from '@/lib/replacement-area';
 
 import {dayCrewDivider} from '@/lib/day-crew-summary';
@@ -12640,6 +12641,7 @@ function EventsClientInner({
           </div>
 
           {canManageCallNext ? <ArrivalChecklistPanel key={selectedShow.id} showId={selectedShow.id} onUpdate={handleArrivalUpdate} /> : null}
+          {canManageCallNext ? <DayBeforeCoveragePanel key={`day-before-${selectedShow.id}`} showId={selectedShow.id} onQueue={queue=>handleArrivalUpdate(null,queue)} /> : null}
 
           <div className="card compact accent-card" style={{ marginTop: 14 }}>
             <div className="row" style={{ alignItems: "flex-start" }}>
