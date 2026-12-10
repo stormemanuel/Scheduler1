@@ -11,7 +11,8 @@ for(const [area,booth,po,ro,qty,dates]of booths){text+=`LABOR POSITION SUMMARY\n
  text+='PICK SHEET\nLABOR SUMMARY\nLED Stagehand 01 999 8 AM - 6 PM 10 0 0 10\nComputers 100\nPAGE 2\nLighting Tech 99 8 AM - 6 PM 10 0 0 10\n';
 }
 (async()=>{
- let input=text;if(process.argv[2]){const source=fs.readFileSync(path.join(root,'lib/event-import-server.ts'),'utf8');const ast=ts.createSourceFile('s.ts',source,ts.ScriptTarget.Latest,true);const render=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='renderPdfPageVisually').getText(ast);const ctx={};vm.runInNewContext(ts.transpileModule(render,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,ctx);input=(await require('pdf-parse/lib/pdf-parse.js')(fs.readFileSync(process.argv[2]),{pagerender:ctx.renderPdfPageVisually})).text;fs.writeFileSync('/tmp/nmr-extracted.txt',input)}
+ const input=text;
+
  const parsed=parser.parseImportedEventFile('labor.pdf',input,{}),payload=parser.buildImportedEventPayload(parsed);
  assert.equal(parsed.show.venue,'Ernest N. Morial Convention Center');assert.equal(parsed.show.rate_city,'New Orleans, LA');assert.equal(parsed.show.show_start,'2027-02-16');assert.equal(parsed.show.show_end,'2027-02-21');assert.equal(new Set(parsed.rows.map(r=>r.poNumber)).size,3);assert.equal(new Set(parsed.rows.map(r=>r.roNumber)).size,3);
  assert.equal(parsed.show.show_reference_number,'AAAAI27');assert.equal(parsed.show.client,'NMR Events');assert.equal(parsed.importDebug.rejectedRows.length,0);assert.equal(payload.laborDays.length,4);assert.equal(payload.subCallGroups.length,11);assert.equal(new Set(payload.subCallGroups.map(c=>c.area)).size,3);assert.equal(payload.subCallGroups.reduce((n,c)=>n+c.crew_needed,0),23);
@@ -27,7 +28,7 @@ for(const [area,booth,po,ro,qty,dates]of booths){text+=`LABOR POSITION SUMMARY\n
  for(const line of text.split('\n')){if(y>280){pdf.addPage();y=15}pdf.text(line.replace('—','-'),10,y);y+=4}
  let generated=Buffer.from(pdf.output('arraybuffer'));
 
- const bytes=process.argv[2]?fs.readFileSync(process.argv[2]):generated;
+ const bytes=generated;
  const file=new File([bytes],'NMR-labor.pdf',{type:'application/pdf'});
  const db={profiles:[{id:'owner',role:'owner'}],shows:[],labor_days:[],sub_calls:[],assignments:[],business_clients:[{id:'nmr',name:'NMR Events'}],master_rates:[{id:'led-rate',city_name:'Default',role_name:'LED Stagehand'}]};let serial=0;
  const memory={from(table){db[table]??=[];let operation='read',values,filters=[],single=false,limit=Infinity;const q={select(){return q},eq(k,v){filters.push(r=>r[k]===v);return q},in(k,v){filters.push(r=>v.includes(r[k]));return q},gte(k,v){filters.push(r=>r[k]>=v);return q},lte(k,v){filters.push(r=>r[k]<=v);return q},order(){return q},limit(n){limit=n;return q},insert(v){operation='insert';values=v;return q},update(v){operation='update';values=v;return q},single(){single=true;return q},maybeSingle(){single=true;return q},then(resolve){let result=db[table].filter(r=>filters.every(f=>f(r))).slice(0,limit);if(operation==='insert'){result=(Array.isArray(values)?values:[values]).map(r=>({...r,id:'new'+(++serial)}));db[table].push(...result)}if(operation==='update')result.forEach(r=>Object.assign(r,values));return Promise.resolve(resolve({data:single?result[0]||null:result,error:null}))}};return q}};
@@ -48,5 +49,20 @@ for(const [area,booth,po,ro,qty,dates]of booths){text+=`LABOR POSITION SUMMARY\n
  const unknown=fixtureFile(text.replace('LED Stagehand 01','Unrecognized Laser Role 01'));const unrecognized=await server.buildImportPreview(memory,unknown,{});assert(unrecognized.needsReview.some(w=>w.includes('Unrecognized position')));
  const layered=parser.parseImportedEventFile('test.pdf',text.replace('LED Stagehand 01','Lighting Tech L2 01'),{});assert.equal(layered.rows[0].position,'Lighting Tech L2');assert.equal(layered.rows[0].crewNeeded,1);
  const numbered=parser.parseImportedEventFile('test.pdf',text.replace('LED Stagehand 01','LED Stagehand 10'),{});assert.equal(numbered.rows[0].crewNeeded,1);assert.equal(numbered.rows[0].position,'LED Stagehand');
+ {
+   const actualFile=process.argv[2] ? new File([fs.readFileSync(process.argv[2])],'GCSAA27-revision.pdf',{type:'application/pdf'}) : new File([fs.readFileSync(path.join(__dirname,'fixtures/nmr-gcsaa27-revision.txt'))],'GCSAA27-extracted.txt',{type:'text/plain'});
+   const extracted=await server.readImportFileText(actualFile);fs.writeFileSync('/tmp/nmr-actual-extracted.txt',extracted);
+   const actual=parser.parseImportedEventFile(actualFile.name,extracted,{});const actualPayload=parser.buildImportedEventPayload(actual);
+
+   assert.equal(actual.show.show_reference_number,'GCSAA27');assert.equal(actual.show.name,'GCSAA27 — GOLF INDUSTRY SHOW 2027');assert.equal(actual.show.venue,'ERNEST MORIAL CONVENTION CENTER');assert.equal(actual.show.event_location,'900 CONVENTION CENTER BLVD., NEW ORLEANS, LA');
+   assert.equal(actualPayload.subCallGroups.length,7);assert.equal(actualPayload.laborDays.length,5);assert.equal(actualPayload.subCallGroups.reduce((n,c)=>n+c.crew_needed,0),27);assert.equal(actual.rows.reduce((n,r)=>n+r.sourceHours.total*r.crewNeeded,0),265);assert.equal(actual.importDebug.rejectedRows.length,0);
+   const yamaha=actualPayload.subCallGroups.filter(c=>c.area==='YAMAHA');assert.equal(yamaha.length,4);assert(yamaha.every(c=>c.crew_needed===6&&c.booth_number==='524'&&c.po_number==='PO183123'&&c.sub_call_reference_number==='RO328971'&&c.role_name==='Lighting Stagehand'));assert.equal(yamaha.find(c=>c.labor_date==='2027-01-22').crew_needed,6);
+   const envu=actualPayload.subCallGroups.filter(c=>c.area==='ENVU');assert.equal(envu.length,3);assert(envu.every(c=>c.crew_needed===1&&c.booth_number==='925'&&c.po_number==='PO183132'&&c.sub_call_reference_number==='RO329459'&&c.role_name==='LED Stagehand'));const half=envu.find(c=>c.labor_date==='2027-01-21');assert.equal(half.start_time,'13:00');assert.equal(half.end_time,'18:00');assert.equal(half.day_type,'half_day');
+   db.shows=[];db.labor_days=[];db.sub_calls=[];db.assignments=[];db.master_rates.push({id:'lighting-rate',city_name:'Default',role_name:'Lighting Stagehand'});
+   const actualPreview=await server.buildImportPreview(memory,actualFile,{});assert.equal(actualPreview.payload.subCallGroups.length,7);
+   await apply('create',{},actualFile);assert.equal(db.shows.length,1);assert.equal(db.sub_calls.length,7);assert.equal(db.sub_calls.reduce((n,c)=>n+c.crew_needed,0),27);assert(db.sub_calls.every(c=>c.master_rate_id&&c.message_rate===null));
+   db.sub_calls[0].message_rate='45';db.assignments.push({id:'existing-tech',sub_call_id:db.sub_calls[0].id,crew_id:'tech'});await apply('merge',{},actualFile);assert.equal(db.sub_calls.length,7);assert.equal(db.sub_calls[0].message_rate,'45');assert.equal(db.assignments.length,1);
+   console.log(`GCSAA27 ${process.argv[2] ? 'actual PDF extraction' : 'extracted text fixture'}, preview, create and repeated merge passed: 2 booths, 5 dates, 7 calls, 27 shifts, 265 hours.`);
+ }
  parser.runEstimateGroupHeaderSelfTest();console.log('NMR totals, times, equipment exclusion, numbered roles, rates, repeated merge and QuickBooks regression passed'+(process.argv[2]?' (actual PDF)':' (synthetic fixture)'));
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -383,12 +383,19 @@ type PdfTextItem = {
 async function renderPdfPageVisually(pageData: { getTextContent: (options?: Record<string, boolean>) => Promise<{ items: PdfTextItem[] }> }) {
   const textContent = await pageData.getTextContent({ normalizeWhitespace: false, disableCombineTextItems: false });
   const rows = new Map<number, PdfTextItem[]>();
-
-  for (const item of textContent.items ?? []) {
+  const nmrPage = /LABOR POSITION SUMMARY/i.test((textContent.items || []).map(item => item.str || "").join(" "));
+  const locationY = nmrPage ? textContent.items.find(item => /^LOCATION\s*:/i.test(item.str || ""))?.transform?.[5] : undefined;
+  const referenceY = nmrPage ? textContent.items.find(item => /NMR REFERENCE NUMBER/i.test(item.str || ""))?.transform?.[5] : undefined;
+  // NMR cells have slightly different baselines. Cluster by distance rather than
+  // rounding, which can split a single row across adjacent rounding buckets.
+  const sourceItems = nmrPage ? [...textContent.items].sort((a,b) => Number(b.transform?.[5] || 0) - Number(a.transform?.[5] || 0)) : textContent.items;
+  for (const item of sourceItems ?? []) {
     const text = String(item.str || "");
     if (!text) continue;
     const transform = Array.isArray(item.transform) ? item.transform : [];
-    const y = Math.round(Number(transform[5] || 0) / 3) * 3;
+    const baseline = Number(transform[5] || 0);
+    const nearby = nmrPage ? [...rows.keys()].find(y => Math.abs(y - baseline) <= 2.5) : undefined;
+    const y = nmrPage ? nearby ?? baseline : Math.round(baseline / 3) * 3;
     const row = rows.get(y) ?? [];
     row.push(item);
     rows.set(y, row);
@@ -396,7 +403,12 @@ async function renderPdfPageVisually(pageData: { getTextContent: (options?: Reco
 
   return [...rows.entries()]
     .sort((a, b) => b[0] - a[0])
-    .map(([, items]) => {
+    .map(([y, items]) => {
+      if (nmrPage && locationY != null && referenceY != null && y <= locationY + 3 && y > referenceY + 3) {
+        const cells = [[], [], []] as PdfTextItem[][];
+        for (const item of items) { const x = Number(item.transform?.[4] || 0); cells[x < 210 ? 0 : x < 400 ? 1 : 2].push(item); }
+        return cells.map(cell => cell.sort((a,b) => Number(a.transform?.[4] || 0) - Number(b.transform?.[4] || 0)).map(item => item.str || "").join("").replace(/\s+/g," ").trim()).join("\t");
+      }
       const sorted = items.sort((a, b) => Number(a.transform?.[4] || 0) - Number(b.transform?.[4] || 0));
       let row = "";
       let previousEnd: number | null = null;
