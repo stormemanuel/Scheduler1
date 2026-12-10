@@ -137,6 +137,7 @@ export type ImportPreview = {
     sub_call_reference_number?: string | null;
     message_rate?: string | null;
     day_type?: string | null;
+    sourceHours?: ImportedCrewRow["sourceHours"][];
     reviewFlags?: string[];
     matchedCrew: Array<{ name: string; crew_id: string; importedName: string; confidence: number; reason: string }>;
     unmatchedCrew: string[];
@@ -430,7 +431,7 @@ async function renderPdfPageVisually(pageData: { getTextContent: (options?: Reco
 export async function readImportFileText(file: File) {
   const lower = file.name.toLowerCase();
   if (lower.endsWith(".pdf")) {
-    const buffer = Buffer.from(await file.arrayBuffer());
+    const buffer = new Uint8Array(await file.arrayBuffer());
 
     // Import the parser implementation directly instead of the pdf-parse package
     // entrypoint. The package entrypoint can execute its bundled debug/test path
@@ -438,7 +439,7 @@ export async function readImportFileText(file: File) {
     // causes PDF imports to fail on Vercel.
     const require = createRequire(import.meta.url);
     const pdfParse = require("pdf-parse/lib/pdf-parse.js") as (
-      dataBuffer: Buffer,
+      dataBuffer: Uint8Array,
       options?: { pagerender?: typeof renderPdfPageVisually }
     ) => Promise<{ text?: string }>;
 
@@ -898,7 +899,20 @@ export async function buildImportComparison(admin: { from: (table: string) => an
     const importedPo = normalizePoNumber(call.po_number);
     const importedReference = normalizeReferenceValue(call.booth_number || legacyBoothFromReference(call.sub_call_reference_number));
     const importedRole = normalizeRoleNameForMatch(call.role_name);
-    const candidateRows = existingSubCalls.filter((row) => existingAreaKeyBySubCallId.get(row.id) === areaMatch.matchedAreaKey);
+    const candidateRows = existingSubCalls.filter((row) => {
+      if (existingAreaKeyBySubCallId.get(row.id) !== areaMatch.matchedAreaKey) return false;
+      if (payload.show.source_format !== "nmr_labor") return true;
+      if (matchedExistingSubCallIds.has(row.id)) return false;
+      const sameTime = normalizeTimeKey(row.start_time) === normalizeTimeKey(call.start_time) && normalizeTimeKey(row.end_time) === normalizeTimeKey(call.end_time);
+      // Reserve exact matches before considering a different call time as an update.
+      return sameTime || !payload.subCallGroups.some((other, otherIndex) => otherIndex !== index
+        && areaMatchByImportedIndex.get(otherIndex)?.matchedAreaKey === areaMatch.matchedAreaKey
+        && other.labor_date === call.labor_date
+        && normalizeRoleNameForMatch(other.role_name) === importedRole
+        && normalizePoNumber(other.po_number) === normalizePoNumber(row.po_number)
+        && normalizeTimeKey(other.start_time) === normalizeTimeKey(row.start_time)
+        && normalizeTimeKey(other.end_time) === normalizeTimeKey(row.end_time));
+    });
 
     const sameDateRole = candidateRows.filter((row) => {
       const laborDate = laborDateByDayId.get(row.labor_day_id) || "";
@@ -1100,7 +1114,7 @@ export async function buildImportComparison(admin: { from: (table: string) => an
         fields: { booth_number: { existing: existing.reference, imported: imported.reference } },
       });
     }
-    if (existing.message_rate !== imported.message_rate) {
+    if (existing.message_rate !== imported.message_rate && !(payload.show.source_format === "nmr_labor" && !imported.message_rate)) {
       fieldChanges.push({
         id: `rate_change:${index}:${exactish.id}`,
         kind: "changed",
@@ -1397,6 +1411,17 @@ export async function buildImportPreview(
   const parsed = parseImportedEventFile(file.name, text, overrides);
   const payload = buildImportedEventPayload(parsed);
   const importFormat = parsed.importFormat || parsed.show.import_format || "crew_list";
+  if (parsed.formatSource === "nmr_labor") {
+    const rates = await admin.from("master_rates").select("role_name").limit(5000);
+    if (rates.error) throw new Error(`Could not load configured positions for NMR review: ${rates.error.message}`);
+    const knownRoles = new Set((rates.data || []).map((row: { role_name?: string | null }) => normalizeRoleNameForMatch(row.role_name)));
+    for (const call of payload.subCallGroups) {
+      if (knownRoles.has(normalizeRoleNameForMatch(call.role_name))) continue;
+      const warning = `Unrecognized position: ${call.role_name}. Choose a configured ELS position before importing.`;
+      for (const row of call.crewRows) row.reviewFlags = [...(row.reviewFlags || []), warning];
+      parsed.needsReview = [...(parsed.needsReview || []), warning];
+    }
+  }
   const clientMatch = await resolveClientMatch(admin, payload.show.client);
   const selectedEventMatch = importFormat === "estimate" ? await findExistingEventById(admin, options.existingEventId || "") : null;
   const existingEventMatch = importFormat === "estimate" ? selectedEventMatch || await findExistingEventMatch(admin, payload) : null;
@@ -1455,6 +1480,7 @@ export async function buildImportPreview(
       sub_call_reference_number: legacyBoothFromReference(call.sub_call_reference_number) ? null : (call.sub_call_reference_number || null),
       message_rate: call.message_rate || null,
       day_type: call.day_type || null,
+      sourceHours: call.crewRows.flatMap(row => row.sourceHours ? [row.sourceHours] : []),
       reviewFlags: [...new Set(call.crewRows.flatMap((row) => row.reviewFlags || []))],
       matchedCrew,
       unmatchedCrew,

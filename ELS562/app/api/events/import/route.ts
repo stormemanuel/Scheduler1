@@ -337,6 +337,20 @@ export async function POST(request: Request) {
     const payload = preview.payload;
     applyImportPreviewOverrides(payload, preview, String(formData.get("import_preview_overrides") || ""));
 
+    const masterRatesRes = await admin
+      .from("master_rates")
+      .select("id, city_name, role_name")
+      .limit(5000);
+    if (masterRatesRes.error) {
+      return NextResponse.json({ message: `Could not load Crew Rate positions for import: ${masterRatesRes.error.message}` }, { status: 400 });
+    }
+    const importMasterRates = (masterRatesRes.data ?? []) as ImportMasterRateRow[];
+    if (payload.show.source_format === "nmr_labor") {
+      const unknown = payload.subCallGroups.filter((call, index) => !excludedImportIndexes.has(index)
+        && !importMasterRates.some(rate => normalizeImportRole(rate.role_name) === normalizeImportRole(call.role_name)));
+      if (unknown.length) return NextResponse.json({ message: `Choose configured ELS positions for: ${[...new Set(unknown.map(call => call.role_name))].join(", ")}. No labor was imported.` }, { status: 400 });
+    }
+
     let showRow: ShowRow | null = null;
 
     if (mode === "create") {
@@ -413,14 +427,6 @@ export async function POST(request: Request) {
       showRow = existingShowRes.data as ShowRow;
     }
 
-    const masterRatesRes = await admin
-      .from("master_rates")
-      .select("id, city_name, role_name")
-      .limit(5000);
-    if (masterRatesRes.error) {
-      return NextResponse.json({ message: `Could not load Crew Rate positions for import: ${masterRatesRes.error.message}` }, { status: 400 });
-    }
-    const importMasterRates = (masterRatesRes.data ?? []) as ImportMasterRateRow[];
     const importRateCity = showRow.rate_city || payload.show.rate_city || "Default";
     payload.subCallGroups = payload.subCallGroups.map((call) => {
       const normalizedRole = normalizeImportedRoleName(call.role_name);
@@ -544,6 +550,12 @@ export async function POST(request: Request) {
     };
 
     const existingSubCallIdForImport = (call: { labor_date: string; area: string; role_name: string; start_time: string; end_time?: string | null; po_number?: string | null }) => {
+      if (payload.show.source_format === "nmr_labor") {
+        const exact = subCallIdByKey.get(makeSubCallKey(call.labor_date, call.area, call.role_name, call.start_time, call.end_time, call.po_number));
+        if (exact) return exact;
+        const index = payload.subCallGroups.indexOf(call as ImportPayloadShape["subCallGroups"][number]);
+        return comparison?.changes.find(change => change.importedIndex === index && change.existingSubCallId && (change.kind === "changed" || change.kind === "unchanged"))?.existingSubCallId || "";
+      }
       const poDayKey = makePoDayKey(call.labor_date, call.po_number, call.role_name);
       if (poDayKey && subCallIdByPoDay.has(poDayKey)) return subCallIdByPoDay.get(poDayKey) || "";
       return subCallIdByKey.get(makeSubCallKey(call.labor_date, call.area, call.role_name, call.start_time, call.end_time, call.po_number)) || "";
@@ -563,7 +575,7 @@ export async function POST(request: Request) {
         patch.day_type = cleanImportDayType(importedCall.day_type, importedCall.start_time, importedCall.end_time);
       }
       if (change.fields?.po_number) patch.po_number = importedCall.po_number || null;
-      if (change.fields?.message_rate) patch.message_rate = importedCall.message_rate || null;
+      if (change.fields?.message_rate && !(payload.show.source_format === "nmr_labor" && !importedCall.message_rate)) patch.message_rate = importedCall.message_rate || null;
       if (change.fields?.crew_needed) patch.crew_needed = Math.max(1, Number(importedCall.crew_needed || 1));
       if (change.fields?.booth_number || change.fields?.sub_call_reference_number) {
         const withReference = notesWithSubCallReferenceMarker(existingCall.notes || importedCall.notes || null, importedCall.sub_call_reference_number || null);
@@ -617,7 +629,7 @@ export async function POST(request: Request) {
       }
       missingSubCalls = missingSubCalls.filter((call) => {
         const poDayKey = makePoDayKey(call.labor_date, call.po_number, call.role_name);
-        if (poDayKey && latestSubCallIdByPoDay.has(poDayKey)) return false;
+        if (payload.show.source_format !== "nmr_labor" && poDayKey && latestSubCallIdByPoDay.has(poDayKey)) return false;
         return !latestSubCallIdByKey.has(makeSubCallKey(call.labor_date, call.area, call.role_name, call.start_time, call.end_time, call.po_number));
       });
     }
@@ -630,7 +642,7 @@ export async function POST(request: Request) {
       missingSubCalls = missingSubCalls.filter((call) => {
         const exactKey = makeSubCallKey(call.labor_date, call.area, call.role_name, call.start_time, call.end_time, call.po_number);
         const poDayKey = makePoDayKey(call.labor_date, call.po_number, call.role_name);
-        if (seenInsertKeys.has(exactKey) || (poDayKey && seenInsertPoDayKeys.has(poDayKey))) return false;
+        if (seenInsertKeys.has(exactKey) || (payload.show.source_format !== "nmr_labor" && poDayKey && seenInsertPoDayKeys.has(poDayKey))) return false;
         seenInsertKeys.add(exactKey);
         if (poDayKey) seenInsertPoDayKeys.add(poDayKey);
         return true;
@@ -741,7 +753,7 @@ export async function POST(request: Request) {
         mode === "merge"
           ? `Merged import into ${showRow.name}. Added ${createdLaborDays.length} labor days, ${createdSubCalls.length} sub-calls, updated ${updatedSubCallCount} existing sub-calls, and assigned ${assignmentRows.length} matched crew${preview.unmatchedCrewCount ? `, ${preview.unmatchedCrewCount} unmatched` : ""}.`
           : preview.importFormat === "estimate"
-            ? `Imported ${preview.payload.show.document_type === "invoice" ? "invoice" : "estimate"} for ${showRow.name}. Created ${allLaborDays.length} labor days and ${existingSubCalls.length + createdSubCalls.length} sub-calls. No crew were assigned and no messages were queued.`
+            ? `Imported ${payload.show.source_format === "nmr_labor" ? "NMR labor call" : preview.payload.show.document_type === "invoice" ? "invoice" : "estimate"} for ${showRow.name}. Created ${allLaborDays.length} labor days and ${existingSubCalls.length + createdSubCalls.length} sub-calls. No crew were assigned and no messages were queued.`
             : `Imported ${showRow.name}. Created ${allLaborDays.length} labor days, ${existingSubCalls.length + createdSubCalls.length} sub-calls, and assigned ${assignmentRows.length} matched crew${preview.unmatchedCrewCount ? `, ${preview.unmatchedCrewCount} unmatched` : ""}.`,
       show: showRow,
       laborDays: allLaborDays,

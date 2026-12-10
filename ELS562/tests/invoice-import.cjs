@@ -3,7 +3,7 @@ const root = path.resolve(__dirname, '..');
 const transpile = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
 function load(file, mocks = {}) { const exports = {}; vm.runInNewContext(transpile(fs.readFileSync(path.join(root, file), 'utf8').replaceAll('import.meta.url', JSON.stringify(__filename))), { exports, require: name => { if (!(name in mocks)) throw Error(name); return mocks[name]; } }); return exports; }
 const calc = load('lib/payroll-calculations.ts', { '@/lib/rates-types': { halfDayFromFullDay: v => v / 2 } });
-const parser = load('lib/event-import.ts', { '@/lib/crew-types': { phoneDigitsForMatch: v => String(v || '').replace(/\D/g, '') }, '@/lib/payroll-calculations': calc });
+const parser = load('lib/event-import.ts', { '@/lib/nmr-event-import': load('lib/nmr-event-import.ts'), '@/lib/crew-types': { phoneDigitsForMatch: v => String(v || '').replace(/\D/g, '') }, '@/lib/payroll-calculations': calc });
 const source = fs.readFileSync(path.join(root, 'lib/event-import-server.ts'), 'utf8');
 const ast = ts.createSourceFile('server.ts', source, ts.ScriptTarget.Latest, true);
 const render = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'renderPdfPageVisually').getText(ast);

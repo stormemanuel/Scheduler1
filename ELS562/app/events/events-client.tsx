@@ -670,6 +670,7 @@ type ImportPreviewState = {
     estimate_total?: number | null;
     parsed_line_total?: number | null;
     import_format?: string;
+    source_format?: "nmr_labor";
     client: string;
     venue: string;
     event_location: string;
@@ -692,6 +693,7 @@ type ImportPreviewState = {
     sub_call_reference_number?: string | null;
     message_rate?: string | null;
     day_type?: string | null;
+    sourceHours?: Array<{ regular: number | null; overtime: number | null; doubleTime: number | null; total: number | null }>;
     reviewFlags?: string[];
     matchedCrew: Array<{ name: string; crew_id: string }>;
     unmatchedCrew: string[];
@@ -16177,7 +16179,7 @@ function EventsClientInner({
                       <div>
                         <h3 style={{ margin: 0 }}>Event Import Review</h3>
                         <div className="small muted" style={{ marginTop: 4 }}>
-                          {importPreview.importFormat === "estimate" ? "Estimate format" : "Crew-list format"} • {importPreview.sourceType.toUpperCase()} • {importPreview.show.name || "Unnamed event"}
+                          {importPreview.show.source_format === "nmr_labor" ? "NMR labor call" : importPreview.importFormat === "estimate" ? "Estimate format" : "Crew-list format"} • {importPreview.sourceType.toUpperCase()} • {importPreview.show.name || "Unnamed event"}
                         </div>
                         <div className="small muted">
                           {[importPreview.show.client || "No client", importPreview.show.venue || "No venue", importPreview.show.event_location || ""].filter(Boolean).join(" • ")}
@@ -16458,6 +16460,7 @@ function EventsClientInner({
                                           <div className="small muted">
                                             {[`${formatDisplayTime(call.start_time)}-${formatDisplayTime(call.end_time)}`, dayTypeLabel(call.day_type || "full_day"), `Qty ${call.crew_needed || 1}`, call.message_rate ? `Rate ${moneyLabel(Number(call.message_rate))}` : ""].filter(Boolean).join(" • ")}
                                           </div>
+                                          {call.sourceHours?.length ? <div className="small muted">Source hours (review only): {call.sourceHours.map((hours, hourIndex) => <span key={hourIndex}>{hourIndex ? " | " : ""}Regular {hours.regular ?? "—"}, OT {hours.overtime ?? "—"}, DT {hours.doubleTime ?? "—"}, Total {hours.total ?? "—"}</span>)}. ELS payroll rules apply.</div> : null}
                                           {call.matchedCrew.length ? <div className="small">Matched: {call.matchedCrew.map((row) => row.name).join(", ")}</div> : null}
                                           {call.unmatchedCrew.length ? <div className="small muted">Unmatched: {call.unmatchedCrew.join(", ")}</div> : null}
                                         </div>

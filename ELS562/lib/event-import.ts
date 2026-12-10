@@ -1,3 +1,4 @@
+import { isNmrLaborDocument, parseNmrLaborDocument } from "@/lib/nmr-event-import";
 import { phoneDigitsForMatch } from "@/lib/crew-types";
 import { effectiveDayTypeFromTimes } from "@/lib/payroll-calculations";
 export type ImportedCrewRow = {
@@ -24,11 +25,13 @@ export type ImportedCrewRow = {
   sourceAmount?: string;
   reviewFlags?: string[];
   notes?: string;
+  sourceHours?: { regular: number | null; overtime: number | null; doubleTime: number | null; total: number | null };
 };
 
 export type ImportedEventData = {
   show: {
     name: string;
+    source_format?: "nmr_labor";
     show_reference_number?: string;
     document_type?: "estimate" | "invoice";
     estimate_number?: string;
@@ -47,6 +50,7 @@ export type ImportedEventData = {
   rows: ImportedCrewRow[];
   sourceType: "csv" | "pdf";
   importFormat?: "crew_list" | "estimate";
+  formatSource?: "nmr_labor";
   needsReview?: string[];
   importDebug?: {
     extractedRows: string[];
@@ -1683,7 +1687,7 @@ export function parseImportedEventFile(
   overrides: Partial<ImportedEventData["show"]>
 ): ImportedEventData {
   const lower = fileName.toLowerCase();
-  const parsed = lower.endsWith(".csv") ? parseEstimateCsv(contents, overrides) || parseCsv(contents, overrides) : parsePdfText(contents, overrides);
+  const parsed = lower.endsWith(".csv") ? parseEstimateCsv(contents, overrides) || parseCsv(contents, overrides) : isNmrLaborDocument(contents) ? parseNmrLaborDocument(contents, overrides, normalizeImportedRoleName) : parsePdfText(contents, overrides);
   parsed.rows = parsed.rows.map(row => {
     const reference = row.area.match(/\bRO\s*[:#-]?\s*\d+[A-Z0-9]*(?:[.-][A-Z0-9]+)*\b/i)?.[0];
     return { ...row, roNumber: row.roNumber || (reference ? reference.replace(/\s|[:#]/g, "").toUpperCase() : ""), area: cleanImportedAreaName(row.area) };
@@ -1752,6 +1756,8 @@ export function buildImportedEventPayload(data: ImportedEventData) {
         `Imported from ${data.sourceType.toUpperCase()}${data.importFormat === "estimate" ? " estimate" : ""}`,
         // Booth/RO/PO and quote pricing are structured import data. Do not duplicate client
         // financial values into operational Notes that may be visible to coordinators.
+        data.formatSource === "nmr_labor" && row.sourceHours ? `NMR source hours (review only): Regular ${row.sourceHours.regular ?? "unspecified"}; OT ${row.sourceHours.overtime ?? "unspecified"}; DT ${row.sourceHours.doubleTime ?? "unspecified"}; Total ${row.sourceHours.total ?? "unspecified"}. ELS payroll rules apply.` : "",
+        data.formatSource === "nmr_labor" ? row.notes || "" : "",
         row.reviewFlags?.length ? `Needs Review: ${row.reviewFlags.join("; ")}` : "",
       ].filter(Boolean);
       subCallGroups.set(key, {
