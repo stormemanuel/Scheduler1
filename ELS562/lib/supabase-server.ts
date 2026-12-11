@@ -538,17 +538,26 @@ export async function invalidateShowScheduleStatus(
     .filter(Boolean);
 
   if (queueIds.length) {
-    const queueUpdatePayload = {
-      status: "schedule_outdated",
-      error: reason,
-      schedule_invalidated_at: now,
-      schedule_invalidated_by: options.changedByUserId || null,
-    };
-    let queueUpdate = await admin.from("text_message_queue").update(queueUpdatePayload).in("id", queueIds);
-    if (queueUpdate.error && /schedule_invalidated_at|schedule_invalidated_by/i.test(queueUpdate.error.message)) {
-      queueUpdate = await admin.from("text_message_queue").update({ status: "schedule_outdated", error: reason }).in("id", queueIds);
+    let status = "schedule_outdated";
+    let includeAudit = true;
+    let queueError: { message: string; code?: string } | null = null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const payload = { status, error: reason, ...(includeAudit ? {
+        schedule_invalidated_at: now,
+        schedule_invalidated_by: options.changedByUserId || null,
+      } : {}) };
+      // Older databases cannot store schedule_outdated. Cancel unsent old
+      // schedules instead; both statuses are excluded by the delivery queue.
+      // Never relabel a message that was already sent as cancelled.
+      const allowed = status === "cancelled" ? SCHEDULE_CHANGE_ACTIVE_QUEUE_STATUSES.filter(value => value !== "sent") : SCHEDULE_CHANGE_ACTIVE_QUEUE_STATUSES;
+      const result = await admin.from("text_message_queue").update(payload).in("id", queueIds).in("status", allowed);
+      queueError = result.error;
+      if (!queueError) break;
+      if (includeAudit && /schedule_invalidated_at|schedule_invalidated_by/i.test(queueError.message)) { includeAudit = false; continue; }
+      if (status === "schedule_outdated" && /text_message_queue_status_check/i.test(queueError.message)) { status = "cancelled"; continue; }
+      break;
     }
-    if (queueUpdate.error) throw new Error(queueUpdate.error.message);
+    if (queueError) throw new Error(queueError.message);
     queueRows = queueIds.length;
   }
 
