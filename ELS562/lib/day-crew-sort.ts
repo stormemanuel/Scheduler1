@@ -14,3 +14,13 @@ export function sortDayCrewRowsByTime(rows:ExportCell[][]){
   return (left===right?0:left-right)||onsiteReplacementRank(a.row[3])-onsiteReplacementRank(b.row[3])||String(a.row[1]??'').localeCompare(String(b.row[1]??''),undefined,{numeric:true,sensitivity:'base'})||String(a.row[0]??'').localeCompare(String(b.row[0]??''))||a.index-b.index;
  }).map(item=>item.row);
 }
+
+/** Alphabetical check-in order within each day/work-location section. */
+export function sortDayCrewRowsByName(rows: ExportCell[][]) {
+ return rows.filter(row=>row.some(value=>String(value??'').trim())).map((row,index)=>({row,index})).sort((a,b)=>
+  Number(String(a.row[0])==='No crew assigned yet.')-Number(String(b.row[0])==='No crew assigned yet.')
+  ||String(a.row[0]??'').localeCompare(String(b.row[0]??''),undefined,{sensitivity:'base',numeric:true})
+  ||String(a.row[2]??'').localeCompare(String(b.row[2]??''))
+  ||String(a.row[1]??'').localeCompare(String(b.row[1]??''),undefined,{sensitivity:'base',numeric:true})||a.index-b.index
+ ).map(item=>item.row);
+}

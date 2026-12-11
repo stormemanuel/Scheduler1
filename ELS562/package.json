@@ -54,7 +54,8 @@
     "test:day-before-coverage-browser": "node tests/day-before-coverage-browser.cjs",
     "test:nmr-import": "node tests/nmr-import.cjs",
     "test:crew-area-swap": "node tests/crew-area-swap.cjs",
-    "test:crew-area-swap-browser": "node tests/crew-area-swap-browser.cjs"
+    "test:crew-area-swap-browser": "node tests/crew-area-swap-browser.cjs",
+    "test:alphabetical-arrivals-browser": "node tests/alphabetical-arrivals-browser.cjs"
   },
   "dependencies": {
     "@supabase/ssr": "0.5.2",
