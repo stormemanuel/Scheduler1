@@ -1,5 +1,6 @@
 "use client";
 
+import { AdjustCrewAreaPanel } from "@/lib/ui/adjust-crew-area-panel";
 import {groupCallsByWorkLocation} from '@/lib/work-location-groups';
 import {DayBeforeCoveragePanel} from '@/lib/ui/day-before-coverage-panel';
 import {replacementAreaPreset,replacementAreaFields} from '@/lib/replacement-area';
@@ -153,7 +154,7 @@ type SubCallDayTimeDraft = {
 };
 
 type ViewMode = "overview" | "edit";
-type EventDisplayMode = "day" | "booth" | "booking" | "messages" | "automation" | "checklist" | "feedback" | "change_requests" | "notes" | "ratings";
+type EventDisplayMode = "adjust_crew_area" | "day" | "booth" | "booking" | "messages" | "automation" | "checklist" | "feedback" | "change_requests" | "notes" | "ratings";
 type BookingViewFilter = "needs" | "fully" | "all";
 type EventChangeRequestDraft = {
   request_type: "time_change" | "add_day";
@@ -4087,7 +4088,7 @@ function EventsClientInner({
 
   useEffect(() => {
     if (!selectedShowHasPartialCoordinatorAccess) return;
-    const allowedModes: EventDisplayMode[] = ["day", "booth", "booking", "messages", "checklist", "notes", "ratings"];
+    const allowedModes: EventDisplayMode[] = ["adjust_crew_area", "day", "booth", "booking", "messages", "checklist", "notes", "ratings"];
     if (!allowedModes.includes(eventDisplayMode)) setEventDisplayMode("booth");
   }, [selectedShowHasPartialCoordinatorAccess, eventDisplayMode]);
 
@@ -16791,6 +16792,7 @@ function EventsClientInner({
                       <option value="day">Day / sub-call view</option>
                       <option value="booth">Booth / area view</option>
                       <option value="booking">Booking View</option>
+                      <option value="adjust_crew_area">Adjust crew area</option>
                       <option value="messages">iMessage schedules preview</option>
                       {!selectedShowHasPartialCoordinatorAccess ? <option value="automation">Send Schedules and Reminders</option> : null}
                       <option value="checklist">Checklist</option>
@@ -17245,6 +17247,20 @@ ${checklistText}`, "Checklist")}>Copy checklist</button>
                 </div>
               ) : eventDisplayMode === "ratings" ? (
                 renderRatingsPanel()
+              ) : eventDisplayMode === "adjust_crew_area" ? (
+                <AdjustCrewAreaPanel key={selectedShowId} rows={displayCalls.flatMap(({day,call,callAssignments}) => callAssignments.filter(({assignment}) => assignmentCountsAsFilled(assignment)).map(({assignment,crew}) => ({
+                  id:assignment.id,callId:call.id,dayId:day.id,date:day.labor_date,name:crew?.name || "Crew member",
+                  area:crewListAreaLabel({area:call.area,booth:subCallBoothNumber(call),location:workLocation(selectedShow,call),reference:subCallReferenceNumber(call)},displayCalls.map(item=>({area:item.call.area,booth:subCallBoothNumber(item.call),location:workLocation(selectedShow,item.call),reference:subCallReferenceNumber(item.call)}))),location:workLocation(selectedShow,call),position:call.role_name,
+                  start:assignment.start_time || call.start_time,end:assignment.end_time || call.end_time,
+                  customTime:Boolean((assignment.start_time && assignment.start_time.slice(0,5)!==call.start_time.slice(0,5)) || (assignment.end_time && assignment.end_time.slice(0,5)!==call.end_time.slice(0,5))),
+                  readOnly:Boolean(assignment.privacy_hidden || assignmentIsReadOnlyForCurrentUser(assignment)),
+                })))} onSwap={async(first,second)=>{
+                  const response = await fetch(`/api/assignments/${first.id}`, {method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"swap_crew_area",other_assignment_id:second.id,expected_first_call:first.callId,expected_second_call:second.callId,expected_first_start:first.start,expected_first_end:first.end,expected_second_start:second.start,expected_second_end:second.end})});
+                  const data = await response.json();
+                  if (!response.ok) throw new Error(data.message || "Could not swap crew.");
+                  if (Array.isArray(data.rows)) setAssignments(current=>current.map(row=>data.rows.find((saved:AssignmentRecord)=>saved.id===row.id) || row));
+                  await refreshSelectedEventData(selectedShowId,{silent:true});
+                }} />
               ) : eventDisplayMode === "booking" ? (
                 renderBookingPanel()
               ) : eventDisplayMode === "day" ? (

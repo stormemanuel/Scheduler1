@@ -1,6 +1,8 @@
+import { crewAreaSwapRows } from "@/lib/crew-area-swap";
+import type { AssignmentRecord, SubCallRecord } from "@/lib/events-types";
 import { preserveRemovedShift } from "@/lib/preserve-removed-shift";
 import { NextResponse } from "next/server";
-import { createSupabaseAdminClient, createSupabaseServerClient, findCrewAssignmentConflict, recordRemovedAssignmentsAndCancelQueue } from "@/lib/supabase-server";
+import { createSupabaseAdminClient, createSupabaseServerClient, findCrewAssignmentConflict, recordRemovedAssignmentsAndCancelQueue, invalidateShowScheduleStatus } from "@/lib/supabase-server";
 import { normalizeRole } from "@/lib/auth";
 import { effectiveDayTypeFromTimes } from "@/lib/payroll-calculations";
 
@@ -111,6 +113,51 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     return NextResponse.json({ message: "This crew member was booked by an admin or another coordinator and is view-only for your login." }, { status: 403 });
   }
   const body = await request.json();
+  if (body.action === "swap_crew_area") {
+    try {
+    const otherId = String(body.other_assignment_id || "");
+    if (!otherId || otherId === id) return NextResponse.json({ message: "Select two different crew members." }, { status: 400 });
+    if (!(await canAccessAssignment(admin, auth.user.id, otherId)) || !(await canManageAssignment(admin, auth.user.id, otherId))) return NextResponse.json({ message: "You cannot change the selected crew member's assignment." }, { status: 403 });
+    const people = await admin.from("assignments").select("*").in("id", [id, otherId]);
+    if (people.error) return NextResponse.json({ message: people.error.message }, { status: 400 });
+    const first = people.data?.find(row => row.id === id) as AssignmentRecord | undefined;
+    const second = people.data?.find(row => row.id === otherId) as AssignmentRecord | undefined;
+    if (!first || !second) return NextResponse.json({ message: "An assignment was removed. Refresh before swapping." }, { status: 409 });
+    if (body.expected_first_call !== first.sub_call_id || body.expected_second_call !== second.sub_call_id) return NextResponse.json({ message: "A selected crew member has moved. Refresh before swapping." }, { status: 409 });
+    if (!(await canAccessSubCall(admin, auth.user.id, first.sub_call_id)) || !(await canAccessSubCall(admin, auth.user.id, second.sub_call_id))) return NextResponse.json({ message: "You cannot change these areas." }, { status: 403 });
+    const calls = await admin.from("sub_calls").select("*").in("id", [first.sub_call_id, second.sub_call_id]);
+    if (calls.error) return NextResponse.json({ message: calls.error.message }, { status: 400 });
+    const source = calls.data?.find(row => row.id === first.sub_call_id) as SubCallRecord | undefined;
+    const target = calls.data?.find(row => row.id === second.sub_call_id) as SubCallRecord | undefined;
+    if (!source || !target) return NextResponse.json({ message: "An area no longer exists. Refresh before swapping." }, { status: 409 });
+    const expectedTimes = [body.expected_first_start, body.expected_first_end, body.expected_second_start, body.expected_second_end];
+    const currentTimes = [first.start_time || source.start_time, first.end_time || source.end_time, second.start_time || target.start_time, second.end_time || target.end_time];
+    if (expectedTimes.some((value, index) => typeof value !== "string" || value.slice(0,5) !== String(currentTimes[index] || "").slice(0,5))) return NextResponse.json({ message: "Shift times changed since this list loaded. Refresh before swapping." }, { status: 409 });
+    let rows: AssignmentRecord[];
+    try { rows = crewAreaSwapRows(first, second, source, target); }
+    catch (error) { return NextResponse.json({ message: error instanceof Error ? error.message : "Cannot swap these crew members." }, { status: 400 }); }
+    const duplicates = await admin.from("assignments").select("id,sub_call_id,crew_id").in("sub_call_id", [source.id, target.id]).in("crew_id", [first.crew_id, second.crew_id]);
+    if (duplicates.error) return NextResponse.json({ message: duplicates.error.message }, { status: 400 });
+    if (duplicates.data?.some(row => row.id !== id && row.id !== otherId)) return NextResponse.json({ message: "One of these crew members is already booked in the destination area." }, { status: 409 });
+    for (const row of rows) {
+      const conflict = await findCrewAssignmentConflict(admin, { crewId: row.crew_id, targetSubCallId: row.sub_call_id, targetStartTime: row.start_time, targetEndTime: row.end_time, targetStatus: row.status, ignoreAssignmentIds: [id, otherId] });
+      if (conflict) return NextResponse.json({ message: "This swap conflicts with another booking. Resolve that booking first." }, { status: 409 });
+    }
+    // A single SQL upsert statement swaps both rows atomically; no capacity gap,
+    // removal notices, new assignment IDs, or partial one-person move.
+    const day = await admin.from("labor_days").select("show_id").eq("id", source.labor_day_id).single();
+    if (day.error || !day.data?.show_id) return NextResponse.json({ message: "Could not verify the event before swapping." }, { status: 400 });
+    // Invalidate queued schedules before changing areas, so old area details
+    // cannot be delivered if a later queue update fails.
+    await invalidateShowScheduleStatus(admin, [day.data.show_id], { reason: "Crew areas were swapped. Send updated schedules.", changedByUserId: auth.user.id });
+    const saved = await admin.from("assignments").upsert(rows, { onConflict: "id" }).select("*");
+    if (saved.error) return NextResponse.json({ message: saved.error.message }, { status: 400 });
+    return NextResponse.json({ ok: true, rows: saved.data, message: "Crew areas swapped. Each person's shift times were kept. Send updated schedules when ready." });
+    } catch (error) {
+      return NextResponse.json({ message: error instanceof Error ? error.message : "Could not verify and save this swap." }, { status: 400 });
+    }
+  }
+
   const { data: assignmentState, error: assignmentStateError } = await admin
     .from("assignments")
     .select("sub_call_id, crew_id, status, start_time, end_time, day_type")
