@@ -150,8 +150,14 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     // Invalidate queued schedules before changing areas, so old area details
     // cannot be delivered if a later queue update fails.
     await invalidateShowScheduleStatus(admin, [day.data.show_id], { reason: "Crew areas were swapped. Send updated schedules.", changedByUserId: auth.user.id });
-    const saved = await admin.from("assignments").upsert(rows, { onConflict: "id" }).select("*");
+    // Only send writable booking fields. SELECT * can include generated or
+    // read-only database columns which must never be replayed in an upsert.
+    const writableRows = rows.map(row => ({ id: row.id, crew_id: row.crew_id, sub_call_id: row.sub_call_id,
+      status: row.status, sort_order: row.sort_order, start_time: row.start_time, end_time: row.end_time, day_type: row.day_type,
+    }));
+    const saved = await admin.from("assignments").upsert(writableRows, { onConflict: "id" }).select("*");
     if (saved.error) return NextResponse.json({ message: saved.error.message }, { status: 400 });
+    if (!saved.data || rows.some(expected => !saved.data.some(actual => actual.id === expected.id && actual.sub_call_id === expected.sub_call_id))) return NextResponse.json({ message: "The swap could not be verified. Refresh the event before trying again." }, { status: 409 });
     return NextResponse.json({ ok: true, rows: saved.data, message: "Crew areas swapped. Each person's shift times were kept. Send updated schedules when ready." });
     } catch (error) {
       return NextResponse.json({ message: error instanceof Error ? error.message : "Could not verify and save this swap." }, { status: 400 });
@@ -300,6 +306,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       reason: "Crew moved to another sub-call.",
     });
   }
+
+  if (!Object.keys(payload).length) return NextResponse.json({ message: "No assignment change was supplied. Refresh the app and try again." }, { status: 400 });
 
   const { data, error } = await admin
     .from("assignments")

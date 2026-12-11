@@ -3521,6 +3521,7 @@ function EventsClientInner({
   const previousSelectedShowIdForViewRef = useRef<string | null>(initialSelectedShowId);
   const lastEventDetailRefreshByShowIdRef = useRef<Record<string, number>>({});
   const eventDetailRefreshInFlightRef = useRef<Set<string>>(new Set());
+  const eventAssignmentRevisionRef = useRef<Record<string,number>>({});
   const [expandedDayIds, setExpandedDayIds] = useState<string[]>(initialLaborDays[0]?.id ? [initialLaborDays[0].id] : []);
   const [highlightedSubCallId, setHighlightedSubCallId] = useState<string | null>(() => initialSelectedSubCallId || null);
   const [crewPickerCallId, setCrewPickerCallId] = useState<string | null>(null);
@@ -3725,6 +3726,7 @@ function EventsClientInner({
     if (minAgeMs && now - lastRefresh < minAgeMs) return;
     if (eventDetailRefreshInFlightRef.current.has(cleanShowId)) return;
 
+    const assignmentRevision = eventAssignmentRevisionRef.current[cleanShowId] || 0;
     eventDetailRefreshInFlightRef.current.add(cleanShowId);
     try {
       const response = await fetch(`/api/shows?action=event-detail&show_id=${encodeURIComponent(cleanShowId)}`, { cache: "no-store" });
@@ -3763,7 +3765,7 @@ function EventsClientInner({
       setShows((current) => mergeById(current, incomingShows).sort((a, b) => a.show_start.localeCompare(b.show_start)));
       setLaborDays((current) => [...current.filter((day) => day.show_id !== cleanShowId), ...incomingLaborDays].sort((a, b) => compareLaborDates(a.labor_date, b.labor_date)));
       setSubCalls((current) => [...current.filter((call) => !targetLaborDayIds.has(call.labor_day_id)), ...incomingSubCalls].sort((a, b) => a.labor_day_id.localeCompare(b.labor_day_id) || compareSubCalls(a, b)));
-      setAssignments((current) => [...current.filter((assignment) => !targetSubCallIds.has(assignment.sub_call_id)), ...incomingAssignments]);
+      if (assignmentRevision === (eventAssignmentRevisionRef.current[cleanShowId] || 0)) setAssignments((current) => [...current.filter((assignment) => !targetSubCallIds.has(assignment.sub_call_id)), ...incomingAssignments]);
       setAssignmentNotes((current) => [...current.filter((note) => note.show_id !== cleanShowId), ...(data.assignmentNotes || [])]);
       setAssignmentChecklists((current) => [...current.filter((checklist) => checklist.show_id !== cleanShowId), ...(data.assignmentChecklists || [])]);
       setTextAutomationSettings((current) => {
@@ -3784,6 +3786,9 @@ function EventsClientInner({
       }
     } finally {
       eventDetailRefreshInFlightRef.current.delete(cleanShowId);
+      // A swap completed while this older snapshot was loading. Fetch a fresh
+      // snapshot after releasing the in-flight guard instead of restoring it.
+      if (assignmentRevision !== (eventAssignmentRevisionRef.current[cleanShowId] || 0)) void refreshSelectedEventData(cleanShowId,{silent:true});
       setQueueStatusLoadingShowId((current) => (current === cleanShowId ? null : current));
     }
   }
@@ -17256,10 +17261,12 @@ ${checklistText}`, "Checklist")}>Copy checklist</button>
                   readOnly:Boolean(assignment.privacy_hidden || assignmentIsReadOnlyForCurrentUser(assignment)),
                 })))} onSwap={async(first,second)=>{
                   const response = await fetch(`/api/assignments/${first.id}`, {method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"swap_crew_area",other_assignment_id:second.id,expected_first_call:first.callId,expected_second_call:second.callId,expected_first_start:first.start,expected_first_end:first.end,expected_second_start:second.start,expected_second_end:second.end})});
-                  const data = await response.json();
-                  if (!response.ok) throw new Error(data.message || "Could not swap crew.");
+                  const data = await response.json().catch(()=>({message:"Could not read the swap response. Refresh the event before trying again."}));
+                  if (!response.ok || data.ok === false) throw new Error(data.message || "Could not swap crew.");
+                  if (!Array.isArray(data.rows) || !data.rows.some((row:AssignmentRecord)=>row.id===first.id && row.sub_call_id===second.callId) || !data.rows.some((row:AssignmentRecord)=>row.id===second.id && row.sub_call_id===first.callId)) throw new Error("The server did not confirm both swapped assignments. Refresh the app before trying again.");
+                  eventAssignmentRevisionRef.current[String(selectedShowId)] = (eventAssignmentRevisionRef.current[String(selectedShowId)] || 0) + 1;
                   if (Array.isArray(data.rows)) setAssignments(current=>current.map(row=>data.rows.find((saved:AssignmentRecord)=>saved.id===row.id) || row));
-                  await refreshSelectedEventData(selectedShowId,{silent:true});
+                  void refreshSelectedEventData(selectedShowId,{silent:true});
                 }} />
               ) : eventDisplayMode === "booking" ? (
                 renderBookingPanel()
