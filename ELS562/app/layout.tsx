@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { canUsePage, getSessionUser, normalizeRole, pageHrefByKey, pageLabelByKey, type AppPageKey } from "@/lib/auth";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
+import RefreshAppButton from "@/app/components/refresh-app-button";
 import GlobalSearch from "@/app/components/global-search";
 import OnboardingTutorial, { AppBadgeSync, CoordinatorInboxButton, CoordinatorNotificationNavLink, CoordinatorNotificationPageMarker, OnboardingReviewNavLink, PayrollChangeRequestNavLink } from "@/app/components/onboarding-tutorial";
 import { SpeedInsights } from "@vercel/speed-insights/next";
@@ -135,6 +136,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               </div>
               <div className="toolbar">
                 {!isViewingAs && session.user && (role === "coordinator" || role === "owner" || role === "admin") ? <CoordinatorInboxButton role={role} /> : null}
+                <RefreshAppButton />
                 {!isViewingAs ? <Link href={"/account" as Route} className="ghost">Account</Link> : null}
                 {!isViewingAs ? (
                   <form action={signOut}>
