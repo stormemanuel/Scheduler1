@@ -3047,7 +3047,7 @@ export async function POST(request: Request) {
       });
     }
     const showId = safeText(body.show_id || body.settings?.show_id);
-    if (action === "day_before_coverage" || action === "send_missing_day_before") {
+    if (action === "day_before_coverage" || action === "send_missing_day_before" || action === "schedule_missing_day_before") {
       if (!showId) throw new Error("Choose an event.");
       let roster: Awaited<ReturnType<typeof loadArrivalRoster>>;
       try {roster=await loadArrivalRoster(admin,showId,auth.user.id);} catch(error) {if(error instanceof ArrivalAccessError)return NextResponse.json({message:error.message},{status:403});throw error;}
@@ -3056,19 +3056,45 @@ export async function POST(request: Request) {
       const dates=[...bundle.days].sort((a,b)=>a.labor_date.localeCompare(b.labor_date));
       const day=body.labor_day_id?dates.find(day=>day.id===safeText(body.labor_day_id)):dates.find(day=>day.labor_date.slice(0,10)===tomorrow)||dates.find(day=>day.labor_date.slice(0,10)>=today)||dates.at(-1);
       if(!day)throw new Error("No labor date is available for this event.");
-      const date=day.labor_date.slice(0,10),canSend=addDays(date,-1)===today;
-      if(action==="send_missing_day_before"&&!canSend)throw new Error("Day-before reminders can only be sent on the day before the selected labor date, in the event timezone.");
+      const date=day.labor_date.slice(0,10),canSend=date===today||date===tomorrow,canSchedule=date>=today;
+      if(action==="send_missing_day_before"&&!canSend)throw new Error("Send now is available for today’s upcoming shifts and tomorrow’s shifts. Past dates are history only; later dates can be scheduled.");
       const config=await admin.from('show_text_automations').select('*').eq('show_id',showId).maybeSingle();if(config.error)throw new Error(config.error.message);
       const settings=normalizeSettings({...config.data,timezone:roster.timezone},showId);
       if(roster.deliveryMode==='resend_email')settings.sending_method='resend_email';
       const scope=new Set(roster.rows.filter(row=>row.labor_date===date).map(row=>row.crew_id));
       const plan=(await buildSelectedDayReminderPlan(admin,settings,bundle,senderNameForMessage(auth.user),day.id,'day_before')).filter(row=>scope.has(row.crew_id));
+      const firstStart=(crewId:string)=>{
+        const starts=roster.rows.filter(row=>row.crew_id===crewId&&row.labor_date===date).map(row=>Date.parse(row.start_at));
+        return starts.length?Math.min(...starts):NaN;
+      };
+      let scheduledFor=new Date().toISOString();
+      const isScheduling=action==='schedule_missing_day_before';
+      if(isScheduling){
+        if(!canSchedule)throw new Error("Past shifts are available for history only.");
+        const local=safeText(body.delivery_local);
+        const match=/^(20\d{2}-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d)$/.exec(local);
+        if(!match||![addDays(date,-1),date].includes(match[1]))throw new Error("Choose a delivery time on the day before the selected shift, or before its call time on the shift date.");
+        scheduledFor=zonedDateTimeToUtcIso(match[1],`${match[2]}:${match[3]}`,roster.timezone);
+        if(!Number.isFinite(Date.parse(scheduledFor))||Date.parse(scheduledFor)<=Date.now())throw new Error("Choose a future delivery time in the event timezone.");
+      }
+      const localInput=(value:Date)=>{
+        const parts=new Intl.DateTimeFormat('en-US',{timeZone:roster.timezone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(value);
+        const part=(type:string)=>parts.find(item=>item.type===type)?.value||'';
+        return `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}`;
+      };
+      const defaultDay=addDays(date,-1);
+      const preferred=Date.parse(zonedDateTimeToUtcIso(defaultDay,'17:00',roster.timezone));
+      const defaultDelivery=localInput(new Date(Math.max(preferred,Date.now()+5*60*1000)));
       const readHistory=()=>loadDayBeforeHistory(admin,showId,date);
       let history=await readHistory();const queue:QueueRow[]=[];
-      if(action==='send_missing_day_before'){
+      if(isScheduling){
+        const remaining=plan.filter(row=>dayBeforeState(row.crew_id,date,history).canQueue&&row.result!=='no_phone'&&firstStart(row.crew_id)>Date.now());
+        if(remaining.length&&!remaining.some(row=>firstStart(row.crew_id)>Date.parse(scheduledFor)))throw new Error("That delivery time is after the remaining crew's call times. Choose an earlier delivery time.");
+      }
+      if(action==='send_missing_day_before'||isScheduling){
         for(const row of plan){
-          const state=dayBeforeState(row.crew_id,date,history);if(!state.canQueue||row.result==='no_phone')continue;
-          const payload:QueueRow=stampRows([{show_id:showId,crew_id:row.crew_id,crew_name:row.crew_name,phone:row.phone,message_type:'reminder',reminder_key:`day_before_${date}_requeue_coverage`,scheduled_for:new Date().toISOString(),status:'scheduled',body:row.body}],auth.user,deliveryModeForSettings(settings,auth.user))[0];
+          const state=dayBeforeState(row.crew_id,date,history);if(!state.canQueue||row.result==='no_phone'||!(firstStart(row.crew_id)>Date.parse(scheduledFor)))continue;
+          const payload:QueueRow=stampRows([{show_id:showId,crew_id:row.crew_id,crew_name:row.crew_name,phone:row.phone,message_type:'reminder',reminder_key:`day_before_${date}_requeue_coverage`,scheduled_for:scheduledFor,status:'scheduled',body:row.body}],auth.user,deliveryModeForSettings(settings,auth.user))[0];
           const block=reminderSendBlockReason(payload,settings.timezone);if(block)continue;
           const canonical=history.find(item=>item.crew_id===row.crew_id&&item.reminder_key===payload.reminder_key);
           if(canonical&&!['cancelled','canceled','failed','schedule_outdated'].includes(String(canonical.status)))continue;
@@ -3081,8 +3107,8 @@ export async function POST(request: Request) {
         await revalidateActiveEventMessageQueue(admin,[showId]);
         history=await readHistory();
       }
-      const rows=plan.map(row=>{const state=dayBeforeState(row.crew_id,date,history);const noContact=row.result==='no_phone';return {crew_id:row.crew_id,crew_name:row.crew_name,status:state.status==='missing'&&noContact?'no_contact':state.status,label:state.status==='missing'&&noContact?'No valid delivery contact':state.label,sent_at:state.row?.sent_at||null,scheduled_for:state.row?.scheduled_for||null,sender:state.row?.queued_by_name||'',body:row.body,eligible:state.canQueue&&!noContact&&canSend};});
-      return NextResponse.json({ok:true,rows,queue,dates:dates.map(day=>({id:day.id,labor_date:day.labor_date.slice(0,10)})),labor_day_id:day.id,labor_date:date,timezone:roster.timezone,can_send:canSend,message:action==='send_missing_day_before'?`${queue.length} missing day-before reminder${queue.length===1?'':'s'} queued due now. Sent, queued, sending and review messages were skipped.`:undefined});
+      const rows=plan.map(row=>{const state=dayBeforeState(row.crew_id,date,history);const noContact=row.result==='no_phone';const expired=!(firstStart(row.crew_id)>Date.now());return {crew_id:row.crew_id,crew_name:row.crew_name,status:state.status==='missing'&&expired?'expired':state.status==='missing'&&noContact?'no_contact':state.status,label:state.status==='missing'&&expired?'Shift has already started or has no valid call time':state.status==='missing'&&noContact?'No valid delivery contact':state.label,sent_at:state.row?.sent_at||null,scheduled_for:state.row?.scheduled_for||null,sender:state.row?.queued_by_name||'',body:row.body,eligible:state.canQueue&&!noContact&&!expired&&(canSend||canSchedule)};});
+      return NextResponse.json({ok:true,rows,queue,dates:dates.map(day=>({id:day.id,labor_date:day.labor_date.slice(0,10)})),labor_day_id:day.id,labor_date:date,timezone:roster.timezone,can_send:canSend,can_schedule:canSchedule,default_delivery_local:defaultDelivery,message:action==='send_missing_day_before'||isScheduling?`${queue.length} missing reminder${queue.length===1?'':'s'} ${isScheduling?'scheduled for '+localInput(new Date(scheduledFor))+' ('+roster.timezone+')':'queued due now'}. Sent, queued, sending, review and already-started shifts were skipped.`:undefined});
     }
 
     if (action === "load_cancellation_notices") {
