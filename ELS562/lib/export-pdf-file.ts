@@ -30,7 +30,8 @@ export async function createExportPdf(document: ExportDocument, logo?: string): 
     const paragraphs=(section.paragraphs||[]).map(text);
     pdf.setFontSize(20);pdf.text(paragraphs[0]||"",center,height*.39,{align:"center"});
     pdf.setFontSize(16);pdf.text(paragraphs[1]||"",center,height*.43,{align:"center"});
-    pdf.setFont("helvetica","normal");pdf.setFontSize(11);pdf.text(paragraphs[2]||"",center,height*.46,{align:"center"});
+    pdf.setFontSize(14);pdf.text(`Onsite replacements: ${section.onsiteReplacementCount || 0}`,center,height*.46,{align:"center"});
+    pdf.setFont("helvetica","normal");pdf.setFontSize(10);pdf.text(paragraphs[2]||"",center,height*.485,{align:"center"});
     pdf.setFont("helvetica","bold");pdf.setFontSize(13);pdf.text("CALL TIMES / CREW COUNTS",center,height*.505,{align:"center"});
     const times=paragraphs.slice(4,-1),rows=Math.max(1,times.length);
     const timeSize=Math.min(14,height*.135/rows/1.3);

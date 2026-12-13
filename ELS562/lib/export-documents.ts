@@ -4,6 +4,7 @@ export const ELS_EXPORT_LOGO_DATA_URI = "data:image/png;base64,iVBORw0KGgoAAAANS
 
 export type ExportSection = {
   dayDivider?: boolean;
+  onsiteReplacementCount?: number;
   pageBreakBefore?: boolean;
   pageBreakAfter?: boolean;
   heading?: string;
@@ -218,7 +219,7 @@ function buildExportHtml(document: ExportDocument) {
       return `<section class="day-divider-cover" style="${sectionIndex>0?"break-before:page;page-break-before:always;":""}${sectionIndex<document.sections.length-1?"break-after:page;page-break-after:always;":""}">
         <div class="divider-brand">EMANUEL LABOR SERVICES</div><div class="divider-label">DAILY LABOR</div>
         <h1 style="font-size:${Math.min(34,Math.max(12,4000/Math.max(1,asText(section.heading).length)))}px">${htmlEscape(section.heading)}</h1><h2>${htmlEscape(asText(section.subheading).replace(/^LABOR\s*[—-]\s*/i,""))}</h2>
-        <div class="divider-totals">${htmlEscape(paragraphs[0])}</div><div class="divider-blocks">${htmlEscape(paragraphs[1])}</div><p class="divider-other">${htmlEscape(paragraphs[2])}</p>
+        <div class="divider-totals">${htmlEscape(paragraphs[0])}</div><div class="divider-blocks">${htmlEscape(paragraphs[1])}</div><div class="divider-replacements">Onsite replacements: ${section.onsiteReplacementCount || 0}</div><p class="divider-other">${htmlEscape(paragraphs[2])}</p>
         <strong class="divider-call-label">CALL TIMES / CREW COUNTS</strong><div class="divider-times" style="font-size:${Math.min(18,120/Math.max(1,times.length)/1.3)}px">${times.map(value=>`<span>${htmlEscape(value)}</span>`).join("")}</div>
         <p class="divider-note">${htmlEscape(paragraphs.at(-1))}</p><table><thead><tr>${section.columns?.map(label=>`<th>${htmlEscape(label)}</th>`).join("")}</tr></thead><tbody>${section.rows?.map(row=>`<tr>${row.map(value=>`<td>${htmlEscape(value)}</td>`).join("")}</tr>`).join("")}</tbody></table></section>`;
     }
@@ -318,7 +319,8 @@ function buildExportHtml(document: ExportDocument) {
   .day-divider-cover h2 {position:absolute;top:30%;width:100%;font-size:27px;margin:0;border-bottom:2px solid #61747a;padding-bottom:14px;}
   .divider-totals {position:absolute;top:38%;width:100%;font-size:24px;font-weight:bold;}
   .divider-blocks {position:absolute;top:43%;width:100%;font-size:19px;font-weight:bold;}
-  .divider-other {position:absolute;top:47%;width:100%;font-size:11px;margin:0;}
+  .divider-replacements {position:absolute;top:46%;width:100%;font-size:14px;font-weight:bold;}
+  .divider-other {position:absolute;top:49%;width:100%;font-size:11px;margin:0;}
   .divider-call-label {position:absolute;top:51%;left:0;width:100%;}
   .divider-times {position:absolute;top:55%;width:100%;height:14%;display:flex;flex-direction:column;align-items:flex-start;text-align:left;line-height:1.3;}
   .divider-note {position:absolute;top:70%;width:100%;font-size:9px;text-align:left;margin:0;}
@@ -581,7 +583,7 @@ function buildDocumentXml(document: ExportDocument) {
   const meta = document.meta?.filter(([, value]) => asText(value)).map(([label, value]) => paragraph(`${asText(label)}: ${asText(value)}`, false, 20)).join("") ?? "";
   const sections = document.sections.map((section, index) => {
     const before = index > 0 && (section.pageBreakBefore || document.sections[index - 1].pageBreakAfter) ? '<w:p><w:r><w:br w:type="page"/></w:r></w:p>' : "";
-    if (section.dayDivider) {const parts=section.paragraphs||[];return before + [paragraph("DAILY LABOR",true,28),paragraph(section.heading,true,64),paragraph(asText(section.subheading).replace(/^LABOR\s*[—-]\s*/i,""),true,48),...parts.slice(0,4).map((value,index)=>paragraph(value,index<2,index===0?32:22)),...parts.slice(4,-1).map(value=>paragraph(value,false,Math.floor(Math.min(26,Math.max(4,220/Math.max(1,parts.length-5))))).replace("<w:p>",'<w:p><w:pPr><w:jc w:val="left"/><w:spacing w:before="0" w:after="0"/></w:pPr>')),paragraph(parts.at(-1),false,16),tableXml(section.columns||[],section.rows||[])].join("");}
+    if (section.dayDivider) {const parts=section.paragraphs||[];return before + [paragraph("DAILY LABOR",true,28),paragraph(section.heading,true,64),paragraph(asText(section.subheading).replace(/^LABOR\s*[—-]\s*/i,""),true,48),...parts.slice(0,4).flatMap((value,index)=>[paragraph(value,index<2,index===0?32:22),...(index===1?[paragraph(`Onsite replacements: ${section.onsiteReplacementCount || 0}`,true,22)]:[])]),...parts.slice(4,-1).map(value=>paragraph(value,false,Math.floor(Math.min(26,Math.max(4,220/Math.max(1,parts.length-5))))).replace("<w:p>",'<w:p><w:pPr><w:jc w:val="left"/><w:spacing w:before="0" w:after="0"/></w:pPr>')),paragraph(parts.at(-1),false,16),tableXml(section.columns||[],section.rows||[])].join("");}
     if (document.layout === "call-sheet") return before + callSheetSectionXml(section);
     return before + [
       section.heading ? paragraph(section.heading, true, 28, { keepNext: true, color: wordColorValue(section.accentColor) }) : "",

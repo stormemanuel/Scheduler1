@@ -9411,7 +9411,7 @@ function EventsClientInner({
     if (crewListPageMode !== "crew") {
       sections = visibleLaborDays.flatMap((day, index) => {
         const dayCalls = displayCalls.filter(item=>item.day.id===day.id).map(item=>item.call);
-        const entries = dayCalls.flatMap(call=>crewListAssignmentsForCall(call).filter(({assignment})=>assignmentCountsAsFilled(assignment)).map(({assignment})=>({crewId:assignment.crew_id,start:assignmentStart(assignment,call),block:assignmentDayType(assignment,call)})));
+        const entries = dayCalls.flatMap(call=>crewListAssignmentsForCall(call).filter(({assignment})=>assignmentCountsAsFilled(assignment)).map(({assignment})=>({crewId:assignment.crew_id,start:assignmentStart(assignment,call),block:assignmentDayType(assignment,call),onsiteReplacement:onsiteReplacementRank(call.role_name)===1})));
         if (coordinatorUserId && !entries.length) return [];
         const divider = dayCrewDivider(selectedShow.name, formatFullDate(day.labor_date), entries);
         if (crewListPageMode === "headers") return [divider];
