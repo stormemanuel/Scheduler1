@@ -1,5 +1,6 @@
 "use client";
 
+import { NotReturningCrewPanel } from "@/lib/ui/not-returning-crew-panel";
 import { AdjustCrewAreaPanel } from "@/lib/ui/adjust-crew-area-panel";
 import {groupCallsByWorkLocation} from '@/lib/work-location-groups';
 import {DayBeforeCoveragePanel} from '@/lib/ui/day-before-coverage-panel';
@@ -154,7 +155,7 @@ type SubCallDayTimeDraft = {
 };
 
 type ViewMode = "overview" | "edit";
-type EventDisplayMode = "adjust_crew_area" | "day" | "booth" | "booking" | "messages" | "automation" | "checklist" | "feedback" | "change_requests" | "notes" | "ratings";
+type EventDisplayMode = "not_returning" | "adjust_crew_area" | "day" | "booth" | "booking" | "messages" | "automation" | "checklist" | "feedback" | "change_requests" | "notes" | "ratings";
 type BookingViewFilter = "needs" | "fully" | "all";
 type EventChangeRequestDraft = {
   request_type: "time_change" | "add_day";
@@ -4093,7 +4094,7 @@ function EventsClientInner({
 
   useEffect(() => {
     if (!selectedShowHasPartialCoordinatorAccess) return;
-    const allowedModes: EventDisplayMode[] = ["adjust_crew_area", "day", "booth", "booking", "messages", "checklist", "notes", "ratings"];
+    const allowedModes: EventDisplayMode[] = ["not_returning", "adjust_crew_area", "day", "booth", "booking", "messages", "checklist", "notes", "ratings"];
     if (!allowedModes.includes(eventDisplayMode)) setEventDisplayMode("booth");
   }, [selectedShowHasPartialCoordinatorAccess, eventDisplayMode]);
 
@@ -16798,6 +16799,7 @@ function EventsClientInner({
                       <option value="booth">Booth / area view</option>
                       <option value="booking">Booking View</option>
                       <option value="adjust_crew_area">Adjust crew area</option>
+                      <option value="not_returning">Not back next day — overtime reference</option>
                       <option value="messages">iMessage schedules preview</option>
                       {!selectedShowHasPartialCoordinatorAccess ? <option value="automation">Send Schedules and Reminders</option> : null}
                       <option value="checklist">Checklist</option>
@@ -17253,6 +17255,11 @@ ${checklistText}`, "Checklist")}>Copy checklist</button>
                 </div>
               ) : eventDisplayMode === "ratings" ? (
                 renderRatingsPanel()
+              ) : eventDisplayMode === "not_returning" ? (
+                <NotReturningCrewPanel key={selectedShow.id} event={selectedShow.name} dates={visibleLaborDays.map(day=>day.labor_date.slice(0,10))} limitedScope={!canManageEventAccess} entries={displayCalls.flatMap(({day,call,callAssignments})=>callAssignments.filter(({assignment})=>assignmentCountsAsFilled(assignment)&&!assignment.privacy_hidden).map(({assignment,crew})=>({
+                  crewId:assignment.crew_id,name:crew?.name || "Crew member",phone:crew?formatPhone(crew.phone):"",date:day.labor_date.slice(0,10),
+                  area:areaDisplayLabel(call.area,subCallBoothNumber(call)),position:call.role_name,location:workLocation(selectedShow,call),start:assignment.start_time || call.start_time,end:assignment.end_time || call.end_time,
+                })))} onRefresh={()=>refreshSelectedEventData(selectedShowId,{silent:false})} onExport={async(document,date)=>{await exportDocumentPdfFile(document,`${selectedShow.name}_${date}_not_back_next_day`);}} />
               ) : eventDisplayMode === "adjust_crew_area" ? (
                 <AdjustCrewAreaPanel key={selectedShowId} rows={displayCalls.flatMap(({day,call,callAssignments}) => callAssignments.filter(({assignment}) => assignmentCountsAsFilled(assignment)).map(({assignment,crew}) => ({
                   id:assignment.id,callId:call.id,dayId:day.id,date:day.labor_date,name:crew?.name || "Crew member",
