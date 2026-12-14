@@ -1,5 +1,7 @@
 "use client";
 
+import { HalfDayChangesPanel } from "@/lib/ui/half-day-changes-panel";
+import { isHalfDayChangeNote } from "@/lib/half-day-changes";
 import { NotReturningCrewPanel } from "@/lib/ui/not-returning-crew-panel";
 import { AdjustCrewAreaPanel } from "@/lib/ui/adjust-crew-area-panel";
 import {groupCallsByWorkLocation} from '@/lib/work-location-groups';
@@ -3551,6 +3553,7 @@ function EventsClientInner({
   const [rateEditorFullDayRate, setRateEditorFullDayRate] = useState("");
 
   const [viewMode, setViewMode] = useState<ViewMode>(calendarCreateDate ? "edit" : "overview");
+  const [changesTool,setChangesTool] = useState<"swap"|"half_days"|"extensions">("swap");
   const [eventDisplayMode, setEventDisplayMode] = useState<EventDisplayMode>(canViewFeedbackForms && initialOpenFeedback ? "feedback" : defaultEventDisplayMode);
   const [eventSubCallSearch, setEventSubCallSearch] = useState("");
   const deferredEventSubCallSearch = useDeferredValue(eventSubCallSearch);
@@ -3767,7 +3770,7 @@ function EventsClientInner({
       setLaborDays((current) => [...current.filter((day) => day.show_id !== cleanShowId), ...incomingLaborDays].sort((a, b) => compareLaborDates(a.labor_date, b.labor_date)));
       setSubCalls((current) => [...current.filter((call) => !targetLaborDayIds.has(call.labor_day_id)), ...incomingSubCalls].sort((a, b) => a.labor_day_id.localeCompare(b.labor_day_id) || compareSubCalls(a, b)));
       if (assignmentRevision === (eventAssignmentRevisionRef.current[cleanShowId] || 0)) setAssignments((current) => [...current.filter((assignment) => !targetSubCallIds.has(assignment.sub_call_id)), ...incomingAssignments]);
-      setAssignmentNotes((current) => [...current.filter((note) => note.show_id !== cleanShowId), ...(data.assignmentNotes || [])]);
+      if (assignmentRevision === (eventAssignmentRevisionRef.current[cleanShowId] || 0)) setAssignmentNotes((current) => [...current.filter((note) => note.show_id !== cleanShowId), ...(data.assignmentNotes || [])]);
       setAssignmentChecklists((current) => [...current.filter((checklist) => checklist.show_id !== cleanShowId), ...(data.assignmentChecklists || [])]);
       setTextAutomationSettings((current) => {
         const nextRows = data.textAutomationSettings || [];
@@ -4327,7 +4330,7 @@ function EventsClientInner({
   const assignmentNotesById = useMemo(() => {
     const map = new Map<string, AssignmentNoteRecord[]>();
     assignmentNotes.forEach((note) => {
-      if (!note.assignment_id) return;
+      if (!note.assignment_id || isHalfDayChangeNote(note)) return;
       const rows = map.get(note.assignment_id) || [];
       rows.push(note);
       map.set(note.assignment_id, rows);
@@ -6001,7 +6004,7 @@ function EventsClientInner({
     for (const item of displayCalls) {
       for (const assignment of item.callAssignments) {
         const current = seen.get(assignment.assignment.crew_id) ?? { crew: assignment.crew, notes: [] };
-        current.notes = assignmentNotes.filter((note) => note.show_id === selectedShow.id && note.crew_member_id === assignment.assignment.crew_id && note.note_code !== ASSIGNMENT_RATE_OVERRIDE_NOTE_CODE);
+        current.notes = assignmentNotes.filter((note) => note.show_id === selectedShow.id && note.crew_member_id === assignment.assignment.crew_id && note.note_code !== ASSIGNMENT_RATE_OVERRIDE_NOTE_CODE && !isHalfDayChangeNote(note));
         seen.set(assignment.assignment.crew_id, current);
       }
     }
@@ -6022,7 +6025,7 @@ function EventsClientInner({
       crewId: row.crewId,
       crewName: row.crewName,
       phone: row.phone,
-      notes: assignmentNotes.filter((note) => note.show_id === selectedShow.id && note.crew_member_id === row.crewId && note.note_code !== ASSIGNMENT_RATE_OVERRIDE_NOTE_CODE),
+      notes: assignmentNotes.filter((note) => note.show_id === selectedShow.id && note.crew_member_id === row.crewId && note.note_code !== ASSIGNMENT_RATE_OVERRIDE_NOTE_CODE && !isHalfDayChangeNote(note)),
       rating: row.rating,
     }));
   }, [selectedShow, ratingRows, assignmentNotes]);
@@ -6045,7 +6048,7 @@ function EventsClientInner({
 
 
   function notesForAssignment(assignmentId: string) {
-    return (assignmentNotesById.get(assignmentId) || []).filter((note) => note.note_code !== ASSIGNMENT_RATE_OVERRIDE_NOTE_CODE);
+    return (assignmentNotesById.get(assignmentId) || []).filter((note) => note.note_code !== ASSIGNMENT_RATE_OVERRIDE_NOTE_CODE && !isHalfDayChangeNote(note));
   }
 
   function rateOverrideForAssignment(assignmentId: string) {
@@ -6094,7 +6097,7 @@ function EventsClientInner({
 
   function notesForCrewOnShow(crewId: string) {
     if (!selectedShow) return [] as AssignmentNoteRecord[];
-    return assignmentNotes.filter((note) => note.show_id === selectedShow.id && note.crew_member_id === crewId && note.note_code !== ASSIGNMENT_RATE_OVERRIDE_NOTE_CODE);
+    return assignmentNotes.filter((note) => note.show_id === selectedShow.id && note.crew_member_id === crewId && note.note_code !== ASSIGNMENT_RATE_OVERRIDE_NOTE_CODE && !isHalfDayChangeNote(note));
   }
 
   function noteSummary(notes: AssignmentNoteRecord[], includeVisibility = false) {
@@ -16798,7 +16801,7 @@ function EventsClientInner({
                       <option value="day">Day / sub-call view</option>
                       <option value="booth">Booth / area view</option>
                       <option value="booking">Booking View</option>
-                      <option value="adjust_crew_area">Adjust crew area</option>
+                      <option value="adjust_crew_area">Changes</option>
                       <option value="not_returning">Not back next day — overtime reference</option>
                       <option value="messages">iMessage schedules preview</option>
                       {!selectedShowHasPartialCoordinatorAccess ? <option value="automation">Send Schedules and Reminders</option> : null}
@@ -17261,7 +17264,8 @@ ${checklistText}`, "Checklist")}>Copy checklist</button>
                   area:areaDisplayLabel(call.area,subCallBoothNumber(call)),position:call.role_name,location:workLocation(selectedShow,call),start:assignment.start_time || call.start_time,end:assignment.end_time || call.end_time,
                 })))} onRefresh={()=>refreshSelectedEventData(selectedShowId,{silent:false})} onExport={async(document,date)=>{await exportDocumentPdfFile(document,`${selectedShow.name}_${date}_not_back_next_day`);}} />
               ) : eventDisplayMode === "adjust_crew_area" ? (
-                <AdjustCrewAreaPanel key={selectedShowId} rows={displayCalls.flatMap(({day,call,callAssignments}) => callAssignments.filter(({assignment}) => assignmentCountsAsFilled(assignment)).map(({assignment,crew}) => ({
+                <div className="list"><h3>Changes</h3><label>Changes tool<select aria-label="Changes tool" value={changesTool} onChange={e=>setChangesTool(e.target.value as "swap"|"half_days"|"extensions")}><option value="swap">Swap crew areas</option>{canManageEventAccess?<><option value="half_days">Half days — can stay / extend</option><option value="extensions">Extended shifts — invoice review</option></>:null}</select></label>
+                {changesTool==='swap'||!canManageEventAccess ? <AdjustCrewAreaPanel key={selectedShowId} rows={displayCalls.flatMap(({day,call,callAssignments}) => callAssignments.filter(({assignment}) => assignmentCountsAsFilled(assignment)).map(({assignment,crew}) => ({
                   id:assignment.id,callId:call.id,dayId:day.id,date:day.labor_date,name:crew?.name || "Crew member",
                   area:crewListAreaLabel({area:call.area,booth:subCallBoothNumber(call),location:workLocation(selectedShow,call),reference:subCallReferenceNumber(call)},displayCalls.map(item=>({area:item.call.area,booth:subCallBoothNumber(item.call),location:workLocation(selectedShow,item.call),reference:subCallReferenceNumber(item.call)}))),location:workLocation(selectedShow,call),position:call.role_name,
                   start:assignment.start_time || call.start_time,end:assignment.end_time || call.end_time,
@@ -17275,7 +17279,16 @@ ${checklistText}`, "Checklist")}>Copy checklist</button>
                   eventAssignmentRevisionRef.current[String(selectedShowId)] = (eventAssignmentRevisionRef.current[String(selectedShowId)] || 0) + 1;
                   if (Array.isArray(data.rows)) setAssignments(current=>current.map(row=>data.rows.find((saved:AssignmentRecord)=>saved.id===row.id) || row));
                   void refreshSelectedEventData(selectedShowId,{silent:true});
-                }} />
+                }} /> : <HalfDayChangesPanel key={`${selectedShow.id}-${changesTool}`} mode={changesTool} rows={displayCalls.flatMap(({day,call,callAssignments})=>callAssignments.filter(({assignment})=>assignmentCountsAsFilled(assignment)&&!assignment.privacy_hidden).map(({assignment,crew})=>({id:assignment.id,callId:call.id,crewId:assignment.crew_id,date:day.labor_date.slice(0,10),name:crew?.name||'Crew member',area:areaDisplayLabel(call.area,subCallBoothNumber(call)),po:call.po_number||'',position:call.role_name,start:assignmentStart(assignment,call),end:assignmentEnd(assignment,call),block:assignmentDayType(assignment,call)})))} notes={assignmentNotes} onRefresh={()=>refreshSelectedEventData(selectedShowId,{silent:false})} onSave={async(id,body)=>{
+                  const response=await fetch(`/api/assignments/${id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const data=await response.json().catch(()=>({message:'Could not read the save response. Refresh Changes before trying again.'}));if(!response.ok||!data.ok)throw new Error(data.message||'Could not save half-day change.');
+                  if(!Array.isArray(data.notes)||!data.notes.length)throw new Error('The server did not confirm the change record. Refresh Changes before trying again.');
+                  if(body.action==='extend_half_day'&&(!data.row||data.row.id!==id||String(data.row.end_time).slice(0,5)!==body.new_end||data.row.day_type!=='full_day'))throw new Error('The server did not confirm the full-day shift. Refresh Changes before trying again.');
+                  eventAssignmentRevisionRef.current[String(selectedShowId)]=(eventAssignmentRevisionRef.current[String(selectedShowId)]||0)+1;
+                  if(data.row)setAssignments(current=>current.map(row=>row.id===data.row.id?data.row:row));
+                  if(Array.isArray(data.notes))setAssignmentNotes(current=>mergeById(current,data.notes));
+                  void refreshSelectedEventData(selectedShowId,{silent:true});return data.message||'Change saved.';
+                }} onExport={document=>exportDocumentPdfFile({...document,title:`${selectedShow.name} — ${document.title}`},`${selectedShow.name}_half_day_extensions`)} />}
+                </div>
               ) : eventDisplayMode === "booking" ? (
                 renderBookingPanel()
               ) : eventDisplayMode === "day" ? (

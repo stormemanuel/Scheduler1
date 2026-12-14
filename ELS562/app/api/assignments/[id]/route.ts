@@ -1,3 +1,4 @@
+import { saveHalfDayChange } from "@/lib/half-day-change-server";
 import { crewAreaSwapRows } from "@/lib/crew-area-swap";
 import type { AssignmentRecord, SubCallRecord } from "@/lib/events-types";
 import { preserveRemovedShift } from "@/lib/preserve-removed-shift";
@@ -113,6 +114,12 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     return NextResponse.json({ message: "This crew member was booked by an admin or another coordinator and is view-only for your login." }, { status: 403 });
   }
   const body = await request.json();
+  if(body.action==='half_day_availability'||body.action==='extend_half_day'){
+    if(!(await isOwnerAdmin(admin,auth.user.id)))return NextResponse.json({message:'Only an owner or admin can manage half-day extensions.'},{status:403});
+    try{return NextResponse.json(await saveHalfDayChange(admin,id,{id:auth.user.id,name:String(auth.user.user_metadata?.full_name||auth.user.email||'ELS user')},body));}
+    catch(error){return NextResponse.json({message:error instanceof Error?error.message:'Could not save the half-day change.'},{status:400});}
+  }
+
   if (body.action === "swap_crew_area") {
     try {
     const otherId = String(body.other_assignment_id || "");

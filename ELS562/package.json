@@ -57,7 +57,9 @@
     "test:crew-area-swap-browser": "node tests/crew-area-swap-browser.cjs",
     "test:alphabetical-arrivals-browser": "node tests/alphabetical-arrivals-browser.cjs",
     "test:not-returning-crew": "node tests/not-returning-crew.cjs",
-    "test:not-returning-crew-browser": "node tests/not-returning-crew-browser.cjs"
+    "test:not-returning-crew-browser": "node tests/not-returning-crew-browser.cjs",
+    "test:half-day-changes": "node tests/half-day-changes.cjs",
+    "test:half-day-changes-browser": "node tests/half-day-changes-browser.cjs"
   },
   "dependencies": {
     "@supabase/ssr": "0.5.2",
