@@ -93,6 +93,7 @@ type PurchaseOrderDayDraft = {
 
 function purchaseOrderDraftFor(row: PayrollCrewShowRow): PurchaseOrderDraft {
   const po = row.purchaseOrder;
+  const hasPaidCancellation=row.calls.some(call=>/canceled within 24 hours/i.test(call.payLabel||''));
   const adjustments = po?.adjustments;
   const savedDaysByDate = new Map((po?.days ?? []).map((day) => [day.laborDate, day]));
   const callsByDate = new Map<string, typeof row.calls>();
@@ -103,6 +104,8 @@ function purchaseOrderDraftFor(row: PayrollCrewShowRow): PurchaseOrderDraft {
   }
   const days: PurchaseOrderDayDraft[] = [...callsByDate.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([laborDate, calls]) => {
     const saved = savedDaysByDate.get(laborDate);
+    const paidCancellation=calls.some(call=>/canceled within 24 hours/i.test(call.payLabel||''));
+    const cancellationOnly=calls.every(call=>/canceled within 24 hours/i.test(call.payLabel||''));
     const description = [...new Set(calls.map((call) => [call.payLabel, call.roleName, call.area].filter(Boolean).join(" — ")).filter(Boolean))].join("; ");
     const defaults = calls.reduce((totals, call) => {
       const alternate = /alternate|standby|called in/i.test(String(call.payLabel || ""));
@@ -128,16 +131,16 @@ function purchaseOrderDraftFor(row: PayrollCrewShowRow): PurchaseOrderDraft {
       // Base pay is always regenerated from Events. Any assignment-specific
       // rate saved in Events is already reflected in call.amount. Do not carry
       // a stale/manual PO base rate forward into a new revision.
-      defaultAmount: saved?.payMode === "hourly" ? currencyText(saved.defaultAmount) : currencyText(calculatedDefaultAmount),
-      payMode: saved?.payMode === "hourly" ? "hourly" : "day",
-      regularHours: String(saved?.regularHours ?? ""),
-      regularRate: saved?.regularRate ? currencyText(saved.regularRate) : "",
+      defaultAmount: !paidCancellation && saved?.payMode === "hourly" ? currencyText(saved.defaultAmount) : currencyText(calculatedDefaultAmount),
+      payMode: !paidCancellation && saved?.payMode === "hourly" ? "hourly" : "day",
+      regularHours: paidCancellation?"":String(saved?.regularHours ?? ""),
+      regularRate: !paidCancellation&&saved?.regularRate ? currencyText(saved.regularRate) : "",
       scheduledHours: String(calls.reduce((sum, call) => sum + Math.max(0, Number(call.durationHours || 0)), 0)),
       scheduledTime: calls.map((call) => `${call.startTime || "?"}–${call.endTime || "?"}`).join("; "),
-      overtimeHours: saved ? (saved.overtimeHours ? String(saved.overtimeHours) : "") : defaults.overtimeHours ? String(Math.round(defaults.overtimeHours * 100) / 100) : "",
-      overtimeRate: saved ? (saved.overtimeRate ? currencyText(saved.overtimeRate) : "") : calculatedOvertimeRate ? currencyText(calculatedOvertimeRate) : "",
-      doubleTimeHours: saved?.doubleTimeHours ? String(saved.doubleTimeHours) : "",
-      doubleTimeRate: saved?.doubleTimeRate ? currencyText(saved.doubleTimeRate) : "",
+      overtimeHours: cancellationOnly?"":saved ? (saved.overtimeHours ? String(saved.overtimeHours) : "") : defaults.overtimeHours ? String(Math.round(defaults.overtimeHours * 100) / 100) : "",
+      overtimeRate: cancellationOnly?"":saved ? (saved.overtimeRate ? currencyText(saved.overtimeRate) : "") : calculatedOvertimeRate ? currencyText(calculatedOvertimeRate) : "",
+      doubleTimeHours: !cancellationOnly&&saved?.doubleTimeHours ? String(saved.doubleTimeHours) : "",
+      doubleTimeRate: !cancellationOnly&&saved?.doubleTimeRate ? currencyText(saved.doubleTimeRate) : "",
     };
   });
   if (!days.length && po?.days?.length) {
@@ -161,9 +164,10 @@ function purchaseOrderDraftFor(row: PayrollCrewShowRow): PurchaseOrderDraft {
       doubleTimeRate: day.doubleTimeRate ? currencyText(day.doubleTimeRate) : "",
     })));
   }
-  if (days.length && !po?.days?.length) {
-    days[0] = {
-      ...days[0],
+  const legacyPremiumDay=days.findIndex(day=>(callsByDate.get(day.laborDate)||[]).some(call=>!/canceled within 24 hours/i.test(call.payLabel||'')));
+  if (days.length && !po?.days?.length && legacyPremiumDay>=0) {
+    days[legacyPremiumDay] = {
+      ...days[legacyPremiumDay],
       overtimeHours: adjustments?.overtimeHours ? String(adjustments.overtimeHours) : "",
       overtimeRate: adjustments?.overtimeRate ? currencyText(adjustments.overtimeRate) : "",
       doubleTimeHours: adjustments?.doubleTimeHours ? String(adjustments.doubleTimeHours) : "",
@@ -175,7 +179,7 @@ function purchaseOrderDraftFor(row: PayrollCrewShowRow): PurchaseOrderDraft {
   const calculatedDayTotal = days.reduce((sum, day) => sum + poDraftNumber(day.calculatedDefaultAmount) + poDraftNumber(day.calculatedOvertimeHours) * poDraftNumber(day.calculatedOvertimeRate), 0);
   const savedDaysHaveSeparatePremiums = Boolean(po?.days?.some((day) => Number(day.overtimeHours || 0) > 0 || Number(day.doubleTimeHours || 0) > 0));
   const legacyOverrideTarget = !po && row.overrideAmount !== null ? Number(row.overrideAmount) : null;
-  const legacyBaseDifference = po?.days?.length && !savedDaysHaveSeparatePremiums
+  const legacyBaseDifference = hasPaidCancellation ? 0 : po?.days?.length && !savedDaysHaveSeparatePremiums
     ? Math.round((savedDayBaseAmount - calculatedDayTotal) * 100) / 100
     : legacyOverrideTarget !== null
       ? Math.round((legacyOverrideTarget - row.estimatedTotal) * 100) / 100
@@ -203,7 +207,7 @@ function purchaseOrderDraftFor(row: PayrollCrewShowRow): PurchaseOrderDraft {
     negativeAmount: legacyAutomaticDeduction ? "" : adjustments?.negativeAmount ? currencyText(adjustments.negativeAmount) : "",
   };
   const savedPurchaseOrderTotal = po ? Number(po.total || 0) : null;
-  if (row.overrideAmount !== null && savedPurchaseOrderTotal !== null && Math.abs(Number(row.overrideAmount) - savedPurchaseOrderTotal) >= 0.01) {
+  if (!hasPaidCancellation && row.overrideAmount !== null && savedPurchaseOrderTotal !== null && Math.abs(Number(row.overrideAmount) - savedPurchaseOrderTotal) >= 0.01) {
     return purchaseOrderDraftWithTargetTotal(draft, Number(row.overrideAmount));
   }
   return draft;

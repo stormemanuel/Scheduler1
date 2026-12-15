@@ -1,3 +1,5 @@
+import { savePaidCancellation } from "@/lib/paid-cancellation-server";
+import { PAID_CANCELLATION_CODE, readPaidCancellation } from "@/lib/paid-cancellation";
 import { saveHalfDayChange } from "@/lib/half-day-change-server";
 import { crewAreaSwapRows } from "@/lib/crew-area-swap";
 import type { AssignmentRecord, SubCallRecord } from "@/lib/events-types";
@@ -114,6 +116,11 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     return NextResponse.json({ message: "This crew member was booked by an admin or another coordinator and is view-only for your login." }, { status: 403 });
   }
   const body = await request.json();
+  if(body.action==='preview_paid_cancellation'||body.action==='cancel_paid_24h'){
+    if(!(await isOwnerAdmin(admin,auth.user.id)))return NextResponse.json({message:'Only an owner or admin can approve paid cancellations.'},{status:403});
+    try{return NextResponse.json(await savePaidCancellation(admin,id,{id:auth.user.id,name:String(auth.user.user_metadata?.full_name||auth.user.email||'ELS user')},body));}catch(error){return NextResponse.json({message:error instanceof Error?error.message:'Could not record paid cancellation.'},{status:400});}
+  }
+
   if(body.action==='half_day_availability'||body.action==='extend_half_day'){
     if(!(await isOwnerAdmin(admin,auth.user.id)))return NextResponse.json({message:'Only an owner or admin can manage half-day extensions.'},{status:403});
     try{return NextResponse.json(await saveHalfDayChange(admin,id,{id:auth.user.id,name:String(auth.user.user_metadata?.full_name||auth.user.email||'ELS user')},body));}
@@ -180,6 +187,11 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   const currentSubCallId = String((assignmentState as { sub_call_id?: string | null } | null)?.sub_call_id || "");
   const crewId = String((assignmentState as { crew_id?: string | null } | null)?.crew_id || "");
   const currentStatus = String((assignmentState as { status?: string | null } | null)?.status || "confirmed");
+  if(['cancelled','canceled'].includes(currentStatus)){
+    const paid=await admin.from('assignment_notes').select('note_code,custom_note').eq('assignment_id',id).eq('note_code',PAID_CANCELLATION_CODE);
+    if(paid.error)return NextResponse.json({message:paid.error.message},{status:400});
+    if(paid.data?.some(note=>{const record=readPaidCancellation(note);return record&&record.state!=='failed';}))return NextResponse.json({message:'This assignment retains paid cancellation pay and cannot be reactivated or moved. Book the replacement separately.'},{status:409});
+  }
   const currentStartTime = String((assignmentState as { start_time?: string | null } | null)?.start_time || "") || null;
   const currentEndTime = String((assignmentState as { end_time?: string | null } | null)?.end_time || "") || null;
   const currentDayType = String((assignmentState as { day_type?: string | null } | null)?.day_type || "") || null;
@@ -385,6 +397,9 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
       .filter(Boolean))];
     if (!assignmentIds.length) assignmentIds = [id];
   }
+  const paidNotes=await admin.from('assignment_notes').select('note_code,custom_note').in('assignment_id',assignmentIds).eq('note_code',PAID_CANCELLATION_CODE);
+  if(paidNotes.error)return NextResponse.json({message:paidNotes.error.message},{status:400});
+  if(paidNotes.data?.some(note=>{const record=readPaidCancellation(note);return record&&record.state!=='failed';}))return NextResponse.json({message:'Paid cancellation records must remain in payroll. Add the replacement without deleting this assignment.'},{status:409});
   try {
     for (const assignmentId of assignmentIds) await preserveRemovedShift(admin, assignmentId);
   } catch (error) {

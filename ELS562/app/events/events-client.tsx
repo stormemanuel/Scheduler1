@@ -1,7 +1,9 @@
 "use client";
 
+import { PaidCancellationPanel } from "@/lib/ui/paid-cancellation-panel";
+import { paidCancellationMap,isPaidCancellation } from "@/lib/paid-cancellation";
 import { HalfDayChangesPanel } from "@/lib/ui/half-day-changes-panel";
-import { isHalfDayChangeNote } from "@/lib/half-day-changes";
+import { isProtectedChangeNote } from "@/lib/half-day-changes";
 import { NotReturningCrewPanel } from "@/lib/ui/not-returning-crew-panel";
 import { AdjustCrewAreaPanel } from "@/lib/ui/adjust-crew-area-panel";
 import {groupCallsByWorkLocation} from '@/lib/work-location-groups';
@@ -3553,7 +3555,7 @@ function EventsClientInner({
   const [rateEditorFullDayRate, setRateEditorFullDayRate] = useState("");
 
   const [viewMode, setViewMode] = useState<ViewMode>(calendarCreateDate ? "edit" : "overview");
-  const [changesTool,setChangesTool] = useState<"swap"|"half_days"|"extensions">("swap");
+  const [changesTool,setChangesTool] = useState<"swap"|"half_days"|"extensions"|"paid_cancellations">("swap");
   const [eventDisplayMode, setEventDisplayMode] = useState<EventDisplayMode>(canViewFeedbackForms && initialOpenFeedback ? "feedback" : defaultEventDisplayMode);
   const [eventSubCallSearch, setEventSubCallSearch] = useState("");
   const deferredEventSubCallSearch = useDeferredValue(eventSubCallSearch);
@@ -4327,10 +4329,12 @@ function EventsClientInner({
     return new Set(assignments.map((assignment) => `${assignment.sub_call_id}:${assignment.crew_id}`));
   }, [assignments]);
 
+  const paidCancellationByAssignment=useMemo(()=>paidCancellationMap(assignmentNotes),[assignmentNotes]);
+
   const assignmentNotesById = useMemo(() => {
     const map = new Map<string, AssignmentNoteRecord[]>();
     assignmentNotes.forEach((note) => {
-      if (!note.assignment_id || isHalfDayChangeNote(note)) return;
+      if (!note.assignment_id || isProtectedChangeNote(note)) return;
       const rows = map.get(note.assignment_id) || [];
       rows.push(note);
       map.set(note.assignment_id, rows);
@@ -6004,7 +6008,7 @@ function EventsClientInner({
     for (const item of displayCalls) {
       for (const assignment of item.callAssignments) {
         const current = seen.get(assignment.assignment.crew_id) ?? { crew: assignment.crew, notes: [] };
-        current.notes = assignmentNotes.filter((note) => note.show_id === selectedShow.id && note.crew_member_id === assignment.assignment.crew_id && note.note_code !== ASSIGNMENT_RATE_OVERRIDE_NOTE_CODE && !isHalfDayChangeNote(note));
+        current.notes = assignmentNotes.filter((note) => note.show_id === selectedShow.id && note.crew_member_id === assignment.assignment.crew_id && note.note_code !== ASSIGNMENT_RATE_OVERRIDE_NOTE_CODE && !isProtectedChangeNote(note));
         seen.set(assignment.assignment.crew_id, current);
       }
     }
@@ -6025,7 +6029,7 @@ function EventsClientInner({
       crewId: row.crewId,
       crewName: row.crewName,
       phone: row.phone,
-      notes: assignmentNotes.filter((note) => note.show_id === selectedShow.id && note.crew_member_id === row.crewId && note.note_code !== ASSIGNMENT_RATE_OVERRIDE_NOTE_CODE && !isHalfDayChangeNote(note)),
+      notes: assignmentNotes.filter((note) => note.show_id === selectedShow.id && note.crew_member_id === row.crewId && note.note_code !== ASSIGNMENT_RATE_OVERRIDE_NOTE_CODE && !isProtectedChangeNote(note)),
       rating: row.rating,
     }));
   }, [selectedShow, ratingRows, assignmentNotes]);
@@ -6048,7 +6052,7 @@ function EventsClientInner({
 
 
   function notesForAssignment(assignmentId: string) {
-    return (assignmentNotesById.get(assignmentId) || []).filter((note) => note.note_code !== ASSIGNMENT_RATE_OVERRIDE_NOTE_CODE && !isHalfDayChangeNote(note));
+    return (assignmentNotesById.get(assignmentId) || []).filter((note) => note.note_code !== ASSIGNMENT_RATE_OVERRIDE_NOTE_CODE && !isProtectedChangeNote(note));
   }
 
   function rateOverrideForAssignment(assignmentId: string) {
@@ -6097,7 +6101,7 @@ function EventsClientInner({
 
   function notesForCrewOnShow(crewId: string) {
     if (!selectedShow) return [] as AssignmentNoteRecord[];
-    return assignmentNotes.filter((note) => note.show_id === selectedShow.id && note.crew_member_id === crewId && note.note_code !== ASSIGNMENT_RATE_OVERRIDE_NOTE_CODE && !isHalfDayChangeNote(note));
+    return assignmentNotes.filter((note) => note.show_id === selectedShow.id && note.crew_member_id === crewId && note.note_code !== ASSIGNMENT_RATE_OVERRIDE_NOTE_CODE && !isProtectedChangeNote(note));
   }
 
   function noteSummary(notes: AssignmentNoteRecord[], includeVisibility = false) {
@@ -9222,6 +9226,7 @@ function EventsClientInner({
     const coordinatorFilterName = coordinatorUserId ? coordinatorNameForUserId(coordinatorUserId) : "";
     const areaForCrewList = (call: SubCallRecord) => crewListAreaLabel({area:call.area,booth:subCallBoothNumber(call),location:workLocation(selectedShow,call),reference:subCallReferenceNumber(call)},displayCalls.map(item=>({area:item.call.area,booth:subCallBoothNumber(item.call),location:workLocation(selectedShow,item.call),reference:subCallReferenceNumber(item.call)})));
     const crewListAssignmentsForCall = (call: SubCallRecord) => getCallAssignments(call.id)
+      .filter(({assignment})=>!isPaidCancellation(assignment.status,paidCancellationByAssignment.get(assignment.id)))
       .filter(({ assignment }) => !coordinatorUserId || effectiveAssignmentCoordinatorId(assignment, call) === coordinatorUserId);
 
     const buildRows = (call: SubCallRecord, dayLabel?: string) => {
@@ -17264,7 +17269,7 @@ ${checklistText}`, "Checklist")}>Copy checklist</button>
                   area:areaDisplayLabel(call.area,subCallBoothNumber(call)),position:call.role_name,location:workLocation(selectedShow,call),start:assignment.start_time || call.start_time,end:assignment.end_time || call.end_time,
                 })))} onRefresh={()=>refreshSelectedEventData(selectedShowId,{silent:false})} onExport={async(document,date)=>{await exportDocumentPdfFile(document,`${selectedShow.name}_${date}_not_back_next_day`);}} />
               ) : eventDisplayMode === "adjust_crew_area" ? (
-                <div className="list"><h3>Changes</h3><label>Changes tool<select aria-label="Changes tool" value={changesTool} onChange={e=>setChangesTool(e.target.value as "swap"|"half_days"|"extensions")}><option value="swap">Swap crew areas</option>{canManageEventAccess?<><option value="half_days">Half days — can stay / extend</option><option value="extensions">Extended shifts — invoice review</option></>:null}</select></label>
+                <div className="list"><h3>Changes</h3><label>Changes tool<select aria-label="Changes tool" value={changesTool} onChange={e=>setChangesTool(e.target.value as "swap"|"half_days"|"extensions"|"paid_cancellations")}><option value="swap">Swap crew areas</option>{canManageEventAccess?<><option value="half_days">Half days — can stay / extend</option><option value="extensions">Extended shifts — invoice review</option><option value="paid_cancellations">24-hour paid cancellations</option></>:null}</select></label>
                 {changesTool==='swap'||!canManageEventAccess ? <AdjustCrewAreaPanel key={selectedShowId} rows={displayCalls.flatMap(({day,call,callAssignments}) => callAssignments.filter(({assignment}) => assignmentCountsAsFilled(assignment)).map(({assignment,crew}) => ({
                   id:assignment.id,callId:call.id,dayId:day.id,date:day.labor_date,name:crew?.name || "Crew member",
                   area:crewListAreaLabel({area:call.area,booth:subCallBoothNumber(call),location:workLocation(selectedShow,call),reference:subCallReferenceNumber(call)},displayCalls.map(item=>({area:item.call.area,booth:subCallBoothNumber(item.call),location:workLocation(selectedShow,item.call),reference:subCallReferenceNumber(item.call)}))),location:workLocation(selectedShow,call),position:call.role_name,
@@ -17279,6 +17284,14 @@ ${checklistText}`, "Checklist")}>Copy checklist</button>
                   eventAssignmentRevisionRef.current[String(selectedShowId)] = (eventAssignmentRevisionRef.current[String(selectedShowId)] || 0) + 1;
                   if (Array.isArray(data.rows)) setAssignments(current=>current.map(row=>data.rows.find((saved:AssignmentRecord)=>saved.id===row.id) || row));
                   void refreshSelectedEventData(selectedShowId,{silent:true});
+                }} /> : changesTool==='paid_cancellations' ? <PaidCancellationPanel key={selectedShow.id} onRefresh={()=>refreshSelectedEventData(selectedShowId,{silent:false})} onBooking={()=>setEventDisplayMode('booking')} rows={displayCalls.flatMap(({day,call,callAssignments})=>callAssignments.filter(({assignment})=>!assignment.privacy_hidden).map(({assignment,crew})=>({id:assignment.id,callId:call.id,crewId:assignment.crew_id,date:day.labor_date.slice(0,10),name:crew?.name||'Crew member',area:areaDisplayLabel(call.area,subCallBoothNumber(call)),po:call.po_number||'',position:call.role_name,start:assignmentStart(assignment,call),end:assignmentEnd(assignment,call),block:assignmentDayType(assignment,call),status:assignment.status})))} notes={assignmentNotes} onAction={async(id,body)=>{
+                  const response=await fetch(`/api/assignments/${id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const data=await response.json().catch(()=>({message:'Could not read the cancellation response. Refresh Changes before retrying.'}));if(!response.ok||!data.ok)throw new Error(data.message||'Could not record paid cancellation.');
+                  if(body.action==='cancel_paid_24h'){
+                    if(!data.row||!['cancelled','canceled'].includes(data.row.status)||!Array.isArray(data.notes)||!data.notes.length)throw new Error('The server did not confirm both cancellation and payment record. Refresh Changes.');
+                    eventAssignmentRevisionRef.current[String(selectedShowId)]=(eventAssignmentRevisionRef.current[String(selectedShowId)]||0)+1;
+                    setAssignments(current=>current.map(row=>row.id===data.row.id?data.row:row));setAssignmentNotes(current=>mergeById(current,data.notes));void refreshSelectedEventData(selectedShowId,{silent:true});
+                  }
+                  return data;
                 }} /> : <HalfDayChangesPanel key={`${selectedShow.id}-${changesTool}`} mode={changesTool} rows={displayCalls.flatMap(({day,call,callAssignments})=>callAssignments.filter(({assignment})=>assignmentCountsAsFilled(assignment)&&!assignment.privacy_hidden).map(({assignment,crew})=>({id:assignment.id,callId:call.id,crewId:assignment.crew_id,date:day.labor_date.slice(0,10),name:crew?.name||'Crew member',area:areaDisplayLabel(call.area,subCallBoothNumber(call)),po:call.po_number||'',position:call.role_name,start:assignmentStart(assignment,call),end:assignmentEnd(assignment,call),block:assignmentDayType(assignment,call)})))} notes={assignmentNotes} onRefresh={()=>refreshSelectedEventData(selectedShowId,{silent:false})} onSave={async(id,body)=>{
                   const response=await fetch(`/api/assignments/${id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const data=await response.json().catch(()=>({message:'Could not read the save response. Refresh Changes before trying again.'}));if(!response.ok||!data.ok)throw new Error(data.message||'Could not save half-day change.');
                   if(!Array.isArray(data.notes)||!data.notes.length)throw new Error('The server did not confirm the change record. Refresh Changes before trying again.');

@@ -1,3 +1,4 @@
+import { PAID_CANCELLATION_CODE, readPaidCancellation } from "@/lib/paid-cancellation";
 import { activeBookingHolds } from "@/lib/booking-holds";
 import { updateBookingHold, consumeBookingHoldsForCrew } from "@/lib/booking-holds-server";
 import { NextResponse } from "next/server";
@@ -225,6 +226,13 @@ export async function POST(request: Request) {
     coordination_owner_name = access.coordinatorName;
   }
 
+  const existingBooking=await admin.from('assignments').select('id,status').eq('sub_call_id',subCallId).eq('crew_id',crewId).maybeSingle();
+  if(existingBooking.error)return NextResponse.json({message:existingBooking.error.message},{status:400});
+  if(existingBooking.data&&['cancelled','canceled'].includes(existingBooking.data.status)){
+    const paid=await admin.from('assignment_notes').select('note_code,custom_note').eq('assignment_id',existingBooking.data.id).eq('note_code',PAID_CANCELLATION_CODE);
+    if(paid.error)return NextResponse.json({message:paid.error.message},{status:400});
+    if(paid.data?.some(note=>{const record=readPaidCancellation(note);return record&&record.state!=='failed';}))return NextResponse.json({message:'This crew member retains paid cancellation pay for this position. Book a different replacement.'},{status:409});
+  }
   const capacity = await canAddToSubCall(admin, subCallId, replacingAssignmentId, crewId);
   if (!capacity.ok && !(access.ownerAdmin && requestedOverstaff)) {
     return NextResponse.json({ message: `This subgroup is full or reserved by holds. Release a hold before adding another tech. Max: ${capacity.maxCrew} / Filled: ${capacity.assignedCount}. Increase crew needed before adding more crew.` }, { status: 400 });

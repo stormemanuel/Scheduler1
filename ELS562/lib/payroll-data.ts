@@ -1,3 +1,4 @@
+import { PAID_CANCELLATION_CODE, PAID_CANCELLATION_LABEL, paidCancellationMap, isPaidCancellation, type PaidCancellation } from "./paid-cancellation";
 import { readPayrollFinancials } from "@/lib/payroll-financials";
 import { calculateCoordinatorPayments } from "@/lib/coordinator-payments";
 import { loadCoordinatorAgreements } from "@/lib/coordinator-agreements";
@@ -323,6 +324,7 @@ export function buildPayrollRows(options: {
   taxProfilesByCrewId?: Map<string, PayrollTaxProfileSummary>;
   coordinatorCompensationByUser?: Map<string, CoordinatorCompensationSchedule>;
   assignmentRateOverrides?: Map<string, number>;
+  paidCancellations?: Map<string,PaidCancellation>;
 }) {
   const { shows, laborDays, subCalls, assignments, crewRecords, masterRates, payrollStatuses } = options;
   const clientRates = options.clientRates ?? [];
@@ -369,6 +371,9 @@ export function buildPayrollRows(options: {
       const subCallId = safeText(assignment?.sub_call_id);
       const crewId = safeText(assignment?.crew_id);
       if (!subCallId || !crewId) continue;
+      const cancellationRecord=options.paidCancellations?.get(assignmentId);
+      const paidCancellation=isPaidCancellation(assignment.status,cancellationRecord);
+      if(['cancelled','canceled'].includes(safeText(assignment.status).toLowerCase())&&!paidCancellation)continue;
 
       const call = callById.get(subCallId);
       if (!call) continue;
@@ -398,6 +403,7 @@ export function buildPayrollRows(options: {
         day_type: safeText(assignment.day_type) || safeText(call.day_type) || null,
         one_hour_walkaway: Boolean(call.one_hour_walkaway),
       };
+      if(paidCancellation&&cancellationRecord)Object.assign(cleanCall,{area:cancellationRecord.area,role_name:cancellationRecord.role,start_time:cancellationRecord.start,end_time:cancellationRecord.end});
       let estimate = estimateAssignmentPay({ call: cleanCall, crew, masterRates, rateCity: safeText(show.rate_city, "Default"), fullDayRateOverride: assignmentRateOverrides.get(assignmentId) });
       const revenueEstimate = estimateAssignmentRevenue({
         call: cleanCall,
@@ -414,6 +420,7 @@ export function buildPayrollRows(options: {
           rateSource: "Standby closed",
         };
       }
+      if(paidCancellation&&cancellationRecord)estimate={...estimate,amount:cancellationRecord.amount,durationHours:0,payLabel:`${PAID_CANCELLATION_LABEL} (${cancellationRecord.payBasis})`,rateSource:'Recorded agreed cancellation pay',fullDayRate:cancellationRecord.fullDayRate};
       const key = `${show.id}:${crewId}`;
       const scheduling = readPayrollSchedule(status?.notes, status?.scheduled_for ?? null);
       const paymentStatus = scheduling.status ?? normalizePaymentStatus(status?.payment_status, Boolean(status?.paid), scheduling.date);
@@ -479,7 +486,7 @@ export function buildPayrollRows(options: {
         assignmentId: assignmentId || `${subCallId}:${crewId}`,
         subCallId: cleanCall.id,
         laborDayId: laborDayId,
-        laborDate: safeText(day.labor_date),
+        laborDate: paidCancellation&&cancellationRecord?cancellationRecord.date:safeText(day.labor_date),
         area: cleanCall.area,
         roleName: cleanCall.role_name,
         startTime: cleanCall.start_time,
@@ -490,7 +497,7 @@ export function buildPayrollRows(options: {
         payLabel: estimate.payLabel,
         rateSource: estimate.rateSource,
         fullDayRate: estimate.fullDayRate,
-        clientRevenueAmount: revenueEstimate.amount,
+        clientRevenueAmount: paidCancellation?0:revenueEstimate.amount,
         clientRateSource: revenueEstimate.rateSource,
         coordinationOwnerUserId: effectiveCoordinationOwnerUserId,
         coordinationOwnerName: effectiveCoordinationOwnerName,
@@ -1183,6 +1190,7 @@ export async function getPayrollSummaryData(requestedYear?: number, options: { s
       "assignment_id",
       summaryAssignmentIds,
     );
+    if(assignmentRateNotesRes.error&&(assignmentsRes.data||[]).some(row=>['cancelled','canceled'].includes(String(row.status))))throw new Error('Could not verify paid cancellation records. Reload payroll before creating purchase orders.');
     timer.mark("summary labor graph");
 
     const payrollMissing = Boolean(payrollRes.error && safeText(payrollRes.error.message).includes('relation "show_payroll" does not exist'));
@@ -1268,6 +1276,7 @@ export async function getPayrollSummaryData(requestedYear?: number, options: { s
       coordinatorPayrollStatuses,
       coordinatorCompensationByUser,
       assignmentRateOverrides: assignmentRateNotesRes.error ? new Map<string, number>() : assignmentRateOverrideMap(assignmentRateNotesRes.data ?? []),
+      paidCancellations:paidCancellationMap(assignmentRateNotesRes.data||[]),
     });
     timer.mark("summary calculation");
 
@@ -1572,9 +1581,10 @@ export async function getPayrollPageData(requestedYear?: number, options: { summ
     const expenseItemsRes = emptyResult;
     const crewIds = [...new Set(assignmentRows.map((row) => safeText(row.crew_id)).filter(Boolean))];
     const assignmentRateNotesRes = showIds.length
-      ? await readClient.from("assignment_notes").select("assignment_id, note_code, custom_note, created_at").in("show_id", showIds).eq("note_code", "assignment_rate_override").order("created_at", { ascending: false }).limit(20000)
+      ? await readClient.from("assignment_notes").select("assignment_id, note_code, custom_note, created_at").in("show_id", showIds).in("note_code", ["assignment_rate_override",PAID_CANCELLATION_CODE]).order("created_at", { ascending: false }).limit(20000)
       : emptyResult;
 
+    if(assignmentRateNotesRes.error&&assignmentRows.some(row=>['cancelled','canceled'].includes(String(row.status))))throw new Error('Could not verify paid cancellation records. Reload payroll before creating purchase orders.');
     const crewColumns = options.summaryOnly
       ? "id, name, email, phone"
       : "id, name, email, phone, w9_status, tax_profile_status, w9_document_url, tax_profile_notes";
@@ -1767,6 +1777,7 @@ export async function getPayrollPageData(requestedYear?: number, options: { summ
       taxProfilesByCrewId,
       coordinatorCompensationByUser,
       assignmentRateOverrides: assignmentRateNotesRes.error ? new Map<string, number>() : assignmentRateOverrideMap(assignmentRateNotesRes.data ?? []),
+      paidCancellations:paidCancellationMap(assignmentRateNotesRes.data||[]),
     });
     timer.mark("payroll calculation");
 
