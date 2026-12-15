@@ -187,7 +187,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   const currentSubCallId = String((assignmentState as { sub_call_id?: string | null } | null)?.sub_call_id || "");
   const crewId = String((assignmentState as { crew_id?: string | null } | null)?.crew_id || "");
   const currentStatus = String((assignmentState as { status?: string | null } | null)?.status || "confirmed");
-  if(['cancelled','canceled'].includes(currentStatus)){
+  if(['cancelled','canceled','removed','declined','no_show_replaced'].includes(currentStatus)){
     const paid=await admin.from('assignment_notes').select('note_code,custom_note').eq('assignment_id',id).eq('note_code',PAID_CANCELLATION_CODE);
     if(paid.error)return NextResponse.json({message:paid.error.message},{status:400});
     if(paid.data?.some(note=>{const record=readPaidCancellation(note);return record&&record.state!=='failed';}))return NextResponse.json({message:'This assignment retains paid cancellation pay and cannot be reactivated or moved. Book the replacement separately.'},{status:409});

@@ -2,14 +2,14 @@ import type {SupabaseClient} from '@supabase/supabase-js';
 import {estimateAssignmentPay} from './payroll-calculations';
 import {invalidateShowScheduleStatus,recordRemovedAssignmentsAndCancelQueue} from './supabase-server';
 import {areaDisplayLabel} from './area-display';
-import {PAID_CANCELLATION_CODE,readPaidCancellation,type PaidCancellation} from './paid-cancellation';
+import {PAID_CANCELLATION_CODE,PAID_CANCELLATION_STATUSES,readPaidCancellation,type PaidCancellation} from './paid-cancellation';
 export async function savePaidCancellation(admin:SupabaseClient,id:string,actor:{id:string;name:string},body:Record<string,unknown>){
  const read=await admin.from('assignments').select('*').eq('id',id).single();if(read.error)throw Error(read.error.message);const row=read.data;
  const callResult=await admin.from('sub_calls').select('*').eq('id',row.sub_call_id).single();if(callResult.error)throw Error(callResult.error.message);const call=callResult.data;
  const dayResult=await admin.from('labor_days').select('show_id,labor_date').eq('id',call.labor_day_id).single();if(dayResult.error)throw Error(dayResult.error.message);const day=dayResult.data;
  const previous=await admin.from('assignment_notes').select('*').eq('show_id',day.show_id).eq('crew_member_id',row.crew_id).eq('assignment_id',id).eq('note_code',PAID_CANCELLATION_CODE);if(previous.error)throw Error(previous.error.message);
  const records=(previous.data||[]).map(readPaidCancellation).filter((v):v is PaidCancellation=>Boolean(v&&v.state!=='failed'));
- if(['cancelled','canceled'].includes(row.status)){const existing=records.find(v=>v.assignmentId===id);if(existing)return {ok:true,row,notes:previous.data,message:'This paid cancellation is already recorded.'};}
+ if(PAID_CANCELLATION_STATUSES.includes(row.status)){const existing=records.find(v=>v.assignmentId===id);if(existing)return {ok:true,row,notes:previous.data,message:'This paid cancellation is already recorded.'};}
  if(['cancelled','canceled','removed','declined','unavailable','no_show_replaced','called_in_replacement_used'].includes(row.status))throw Error('Choose an active scheduled assignment.');
  const start=String(row.start_time||call.start_time),end=String(row.end_time||call.end_time);
  if(body.expected_call!==row.sub_call_id||String(body.expected_start||'').slice(0,5)!==start.slice(0,5)||String(body.expected_end||'').slice(0,5)!==end.slice(0,5))throw Error('This shift changed. Refresh Changes before canceling it.');
@@ -37,8 +37,14 @@ export async function savePaidCancellation(admin:SupabaseClient,id:string,actor:
     for(const field of ['start_time','end_time','day_type'])query=row[field]==null?query.is(field,null):query.eq(field,row[field]);
     return query.select('*');
   };
+  // Older deployments constrain status to their original inactive values.
+  // The protected audit snapshot identifies paid cancellation independently;
+  // never fall back on a network, permission, or unrelated constraint error.
   let saved=await updateStatus('cancelled');
-  if(saved.error&&/status/i.test(saved.error.message)&&['23514','22P02'].includes(saved.error.code||''))saved=await updateStatus('canceled');
+  for(const status of PAID_CANCELLATION_STATUSES.slice(1)){
+   if(!saved.error||!/assignments_status_check|status/i.test(saved.error.message)||!['23514','22P02'].includes(saved.error.code||''))break;
+   saved=await updateStatus(status);
+  }
   if(saved.error)throw Error(saved.error.message);if(saved.data?.length!==1)throw Error('This assignment changed while saving. Refresh before trying again.');changed=true;
   const completed=await admin.from('assignment_notes').update({custom_note:JSON.stringify({...snapshot,state:'completed'})}).eq('id',audit.data.id).select('*').single();
   return {ok:true,row:saved.data[0],notes:[completed.error?audit.data:completed.data],cancellation,message:'Paid 24-hour cancellation recorded. The position is open for a replacement. Create or revise the worker’s PO to include the labeled cancellation payment.'};

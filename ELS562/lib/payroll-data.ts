@@ -373,7 +373,7 @@ export function buildPayrollRows(options: {
       if (!subCallId || !crewId) continue;
       const cancellationRecord=options.paidCancellations?.get(assignmentId);
       const paidCancellation=isPaidCancellation(assignment.status,cancellationRecord);
-      if(['cancelled','canceled'].includes(safeText(assignment.status).toLowerCase())&&!paidCancellation)continue;
+      if(['cancelled','canceled','removed','declined','no_show_replaced'].includes(safeText(assignment.status).toLowerCase())&&!paidCancellation)continue;
 
       const call = callById.get(subCallId);
       if (!call) continue;
@@ -1190,7 +1190,7 @@ export async function getPayrollSummaryData(requestedYear?: number, options: { s
       "assignment_id",
       summaryAssignmentIds,
     );
-    if(assignmentRateNotesRes.error&&(assignmentsRes.data||[]).some(row=>['cancelled','canceled'].includes(String(row.status))))throw new Error('Could not verify paid cancellation records. Reload payroll before creating purchase orders.');
+    if(assignmentRateNotesRes.error&&(assignmentsRes.data||[]).some(row=>['cancelled','canceled','removed','declined','no_show_replaced'].includes(String(row.status))))throw new Error('Could not verify paid cancellation records. Reload payroll before creating purchase orders.');
     timer.mark("summary labor graph");
 
     const payrollMissing = Boolean(payrollRes.error && safeText(payrollRes.error.message).includes('relation "show_payroll" does not exist'));
@@ -1584,7 +1584,7 @@ export async function getPayrollPageData(requestedYear?: number, options: { summ
       ? await readClient.from("assignment_notes").select("assignment_id, note_code, custom_note, created_at").in("show_id", showIds).in("note_code", ["assignment_rate_override",PAID_CANCELLATION_CODE]).order("created_at", { ascending: false }).limit(20000)
       : emptyResult;
 
-    if(assignmentRateNotesRes.error&&assignmentRows.some(row=>['cancelled','canceled'].includes(String(row.status))))throw new Error('Could not verify paid cancellation records. Reload payroll before creating purchase orders.');
+    if(assignmentRateNotesRes.error&&assignmentRows.some(row=>['cancelled','canceled','removed','declined','no_show_replaced'].includes(String(row.status))))throw new Error('Could not verify paid cancellation records. Reload payroll before creating purchase orders.');
     const crewColumns = options.summaryOnly
       ? "id, name, email, phone"
       : "id, name, email, phone, w9_status, tax_profile_status, w9_document_url, tax_profile_notes";
