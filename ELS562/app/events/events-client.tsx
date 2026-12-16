@@ -17302,7 +17302,7 @@ ${checklistText}`, "Checklist")}>Copy checklist</button>
                   const response=await fetch(`/api/assignments/${id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const data=await response.json().catch(()=>({message:'Could not read the save response. Refresh Changes before trying again.'}));if(!response.ok||!data.ok)throw new Error(data.message||'Could not save shift change.');
                   if(!Array.isArray(data.notes)||!data.notes.length)throw new Error('The server did not confirm the change record. Refresh Changes before trying again.');
                   if(body.action==='set_hourly_out'&&(!data.row||data.row.id!==id||data.row.day_type!=='hourly'||String(data.row.end_time).slice(0,5)!==body.new_end))throw new Error('The server did not confirm the hourly shift. Refresh Changes.');
-                  if(body.action==='add_overtime'&&(!data.row||data.row.id!==id))throw new Error('The server did not confirm the extended shift. Refresh Changes.');
+                  if((body.action==='add_overtime'||body.action==='edit_overtime')&&(!data.row||data.row.id!==id))throw new Error('The server did not confirm the extended shift. Refresh Changes.');
                   if(body.action==='extend_half_day'&&(!data.row||data.row.id!==id||String(data.row.end_time).slice(0,5)!==body.new_end||data.row.day_type!=='full_day'))throw new Error('The server did not confirm the full-day shift. Refresh Changes before trying again.');
                   eventAssignmentRevisionRef.current[String(selectedShowId)]=(eventAssignmentRevisionRef.current[String(selectedShowId)]||0)+1;
                   if(data.row)setAssignments(current=>current.map(row=>row.id===data.row.id?data.row:row));

@@ -65,7 +65,9 @@
     "test:overtime": "node tests/overtime-changes.cjs",
     "test:overtime-browser": "node tests/overtime-changes-browser.cjs",
     "test:hourly-out": "node tests/hourly-out-changes.cjs",
-    "test:hourly-out-browser": "node tests/hourly-out-browser.cjs"
+    "test:hourly-out-browser": "node tests/hourly-out-browser.cjs",
+    "test:edit-overtime": "node tests/edit-overtime.cjs",
+    "test:edit-overtime-browser": "node tests/edit-overtime-browser.cjs"
   },
   "dependencies": {
     "@supabase/ssr": "0.5.2",

@@ -127,8 +127,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     if(!(await isOwnerAdmin(admin,auth.user.id)))return NextResponse.json({message:'Only an owner or admin can set hourly out times.'},{status:403});
     try{return NextResponse.json(await saveHourlyOutChange(admin,id,{id:auth.user.id,name:String(auth.user.user_metadata?.full_name||auth.user.email||'ELS user')},body));}catch(error){return NextResponse.json({message:error instanceof Error?error.message:'Could not set hourly out time.'},{status:400});}
   }
-  if(body.action==='add_overtime'){
-    if(!(await isOwnerAdmin(admin,auth.user.id)))return NextResponse.json({message:'Only an owner or admin can add OT / DT.'},{status:403});
+  if(body.action==='add_overtime'||body.action==='edit_overtime'){
+    if(!(await isOwnerAdmin(admin,auth.user.id)))return NextResponse.json({message:'Only an owner or admin can add or edit OT / DT.'},{status:403});
     try{return NextResponse.json(await saveOvertimeChange(admin,id,{id:auth.user.id,name:String(auth.user.user_metadata?.full_name||auth.user.email||'ELS user')},body));}catch(error){return NextResponse.json({message:error instanceof Error?error.message:'Could not add overtime.'},{status:400});}
   }
   if(body.action==='half_day_availability'||body.action==='extend_half_day'){
