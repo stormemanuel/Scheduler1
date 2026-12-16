@@ -3555,7 +3555,7 @@ function EventsClientInner({
   const [rateEditorFullDayRate, setRateEditorFullDayRate] = useState("");
 
   const [viewMode, setViewMode] = useState<ViewMode>(calendarCreateDate ? "edit" : "overview");
-  const [changesTool,setChangesTool] = useState<"swap"|"half_days"|"extensions"|"paid_cancellations">("swap");
+  const [changesTool,setChangesTool] = useState<"swap"|"half_days"|"extensions"|"paid_cancellations"|"overtime">("swap");
   const [eventDisplayMode, setEventDisplayMode] = useState<EventDisplayMode>(canViewFeedbackForms && initialOpenFeedback ? "feedback" : defaultEventDisplayMode);
   const [eventSubCallSearch, setEventSubCallSearch] = useState("");
   const deferredEventSubCallSearch = useDeferredValue(eventSubCallSearch);
@@ -17269,7 +17269,7 @@ ${checklistText}`, "Checklist")}>Copy checklist</button>
                   area:areaDisplayLabel(call.area,subCallBoothNumber(call)),position:call.role_name,location:workLocation(selectedShow,call),start:assignment.start_time || call.start_time,end:assignment.end_time || call.end_time,
                 })))} onRefresh={()=>refreshSelectedEventData(selectedShowId,{silent:false})} onExport={async(document,date)=>{await exportDocumentPdfFile(document,`${selectedShow.name}_${date}_not_back_next_day`);}} />
               ) : eventDisplayMode === "adjust_crew_area" ? (
-                <div className="list"><h3>Changes</h3><label>Changes tool<select aria-label="Changes tool" value={changesTool} onChange={e=>setChangesTool(e.target.value as "swap"|"half_days"|"extensions"|"paid_cancellations")}><option value="swap">Swap crew areas</option>{canManageEventAccess?<><option value="half_days">Half days — can stay / extend</option><option value="extensions">Extended shifts — invoice review</option><option value="paid_cancellations">24-hour paid cancellations</option></>:null}</select></label>
+                <div className="list"><h3>Changes</h3><label>Changes tool<select aria-label="Changes tool" value={changesTool} onChange={e=>setChangesTool(e.target.value as "swap"|"half_days"|"extensions"|"paid_cancellations"|"overtime")}><option value="swap">Swap crew areas</option>{canManageEventAccess?<><option value="overtime">Add overtime / double time</option><option value="half_days">Half days — can stay / extend</option><option value="extensions">Extended shifts — invoice review</option><option value="paid_cancellations">24-hour paid cancellations</option></>:null}</select></label>
                 {changesTool==='swap'||!canManageEventAccess ? <AdjustCrewAreaPanel key={selectedShowId} rows={displayCalls.flatMap(({day,call,callAssignments}) => callAssignments.filter(({assignment}) => assignmentCountsAsFilled(assignment)).map(({assignment,crew}) => ({
                   id:assignment.id,callId:call.id,dayId:day.id,date:day.labor_date,name:crew?.name || "Crew member",
                   area:crewListAreaLabel({area:call.area,booth:subCallBoothNumber(call),location:workLocation(selectedShow,call),reference:subCallReferenceNumber(call)},displayCalls.map(item=>({area:item.call.area,booth:subCallBoothNumber(item.call),location:workLocation(selectedShow,item.call),reference:subCallReferenceNumber(item.call)}))),location:workLocation(selectedShow,call),position:call.role_name,
@@ -17293,14 +17293,15 @@ ${checklistText}`, "Checklist")}>Copy checklist</button>
                   }
                   return data;
                 }} /> : <HalfDayChangesPanel key={`${selectedShow.id}-${changesTool}`} mode={changesTool} rows={displayCalls.flatMap(({day,call,callAssignments})=>callAssignments.filter(({assignment})=>assignmentCountsAsFilled(assignment)&&!assignment.privacy_hidden).map(({assignment,crew})=>({id:assignment.id,callId:call.id,crewId:assignment.crew_id,date:day.labor_date.slice(0,10),name:crew?.name||'Crew member',area:areaDisplayLabel(call.area,subCallBoothNumber(call)),po:call.po_number||'',position:call.role_name,start:assignmentStart(assignment,call),end:assignmentEnd(assignment,call),block:assignmentDayType(assignment,call)})))} notes={assignmentNotes} onRefresh={()=>refreshSelectedEventData(selectedShowId,{silent:false})} onSave={async(id,body)=>{
-                  const response=await fetch(`/api/assignments/${id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const data=await response.json().catch(()=>({message:'Could not read the save response. Refresh Changes before trying again.'}));if(!response.ok||!data.ok)throw new Error(data.message||'Could not save half-day change.');
+                  const response=await fetch(`/api/assignments/${id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const data=await response.json().catch(()=>({message:'Could not read the save response. Refresh Changes before trying again.'}));if(!response.ok||!data.ok)throw new Error(data.message||'Could not save shift change.');
                   if(!Array.isArray(data.notes)||!data.notes.length)throw new Error('The server did not confirm the change record. Refresh Changes before trying again.');
+                  if(body.action==='add_overtime'&&(!data.row||data.row.id!==id))throw new Error('The server did not confirm the extended shift. Refresh Changes.');
                   if(body.action==='extend_half_day'&&(!data.row||data.row.id!==id||String(data.row.end_time).slice(0,5)!==body.new_end||data.row.day_type!=='full_day'))throw new Error('The server did not confirm the full-day shift. Refresh Changes before trying again.');
                   eventAssignmentRevisionRef.current[String(selectedShowId)]=(eventAssignmentRevisionRef.current[String(selectedShowId)]||0)+1;
                   if(data.row)setAssignments(current=>current.map(row=>row.id===data.row.id?data.row:row));
                   if(Array.isArray(data.notes))setAssignmentNotes(current=>mergeById(current,data.notes));
                   void refreshSelectedEventData(selectedShowId,{silent:true});return data.message||'Change saved.';
-                }} onExport={document=>exportDocumentPdfFile({...document,title:`${selectedShow.name} — ${document.title}`},`${selectedShow.name}_half_day_extensions`)} />}
+                }} onExport={document=>exportDocumentPdfFile({...document,title:`${selectedShow.name} — ${document.title}`},`${selectedShow.name}_shift_changes`)} />}
                 </div>
               ) : eventDisplayMode === "booking" ? (
                 renderBookingPanel()

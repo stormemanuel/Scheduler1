@@ -47,6 +47,7 @@ export type PayrollCallDetail = {
   amount: number;
   durationHours: number | null;
   payLabel: string;
+  premiumPay?: {baseAmount:number;otHours:number;otPay:number;dtHours:number;dtPay:number};
   rateSource: string;
   fullDayRate: number;
   clientRevenueAmount?: number;

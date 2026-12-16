@@ -18,7 +18,7 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
   const { id } = await params;
   const existing = await admin.from("assignment_notes").select("note_code").eq("id",id).maybeSingle();
   if(existing.error)return NextResponse.json({message:existing.error.message},{status:400});
-  if(existing.data&&isProtectedChangeNote(existing.data))return NextResponse.json({message:"Half-day change records are retained for invoice review and cannot be deleted as ordinary notes."},{status:400});
+  if(existing.data&&isProtectedChangeNote(existing.data))return NextResponse.json({message:"Shift change records are retained for invoice review and cannot be deleted as ordinary notes."},{status:400});
   const { error } = await admin.from("assignment_notes").delete().eq("id", id);
   if (error) return NextResponse.json({ message: error.message }, { status: 400 });
   return NextResponse.json({ ok: true, message: "Worker note removed." });

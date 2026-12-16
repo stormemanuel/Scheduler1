@@ -85,7 +85,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, rows: inserted.data || [], removed_ids: removedIds, message: `Higher rate applied to ${rows.length} crew assignment${rows.length === 1 ? "" : "s"}.` });
   }
   const notes = Array.isArray(body.notes) ? body.notes : [];
-  if(notes.some((note:{note_code?:unknown}|null)=>isProtectedChangeNote({note_code:String(note?.note_code||" ").trim()})))return NextResponse.json({message:"Save half-day availability and extensions through Changes so the original shift is verified."},{status:400});
+  if(notes.some((note:{note_code?:unknown}|null)=>isProtectedChangeNote({note_code:String(note?.note_code||" ").trim()})))return NextResponse.json({message:"Save shift changes through Changes so the original shift is verified."},{status:400});
   const showId = String(body.show_id || "").trim();
   const crewMemberId = String(body.crew_member_id || "").trim();
   const assignmentId = String(body.assignment_id || "").trim() || null;

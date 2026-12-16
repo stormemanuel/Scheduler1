@@ -1,3 +1,4 @@
+import { saveOvertimeChange } from '@/lib/overtime-change-server';
 import { savePaidCancellation } from "@/lib/paid-cancellation-server";
 import { PAID_CANCELLATION_CODE, readPaidCancellation } from "@/lib/paid-cancellation";
 import { saveHalfDayChange } from "@/lib/half-day-change-server";
@@ -121,6 +122,10 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     try{return NextResponse.json(await savePaidCancellation(admin,id,{id:auth.user.id,name:String(auth.user.user_metadata?.full_name||auth.user.email||'ELS user')},body));}catch(error){return NextResponse.json({message:error instanceof Error?error.message:'Could not record paid cancellation.'},{status:400});}
   }
 
+  if(body.action==='add_overtime'){
+    if(!(await isOwnerAdmin(admin,auth.user.id)))return NextResponse.json({message:'Only an owner or admin can add OT / DT.'},{status:403});
+    try{return NextResponse.json(await saveOvertimeChange(admin,id,{id:auth.user.id,name:String(auth.user.user_metadata?.full_name||auth.user.email||'ELS user')},body));}catch(error){return NextResponse.json({message:error instanceof Error?error.message:'Could not add overtime.'},{status:400});}
+  }
   if(body.action==='half_day_availability'||body.action==='extend_half_day'){
     if(!(await isOwnerAdmin(admin,auth.user.id)))return NextResponse.json({message:'Only an owner or admin can manage half-day extensions.'},{status:403});
     try{return NextResponse.json(await saveHalfDayChange(admin,id,{id:auth.user.id,name:String(auth.user.user_metadata?.full_name||auth.user.email||'ELS user')},body));}

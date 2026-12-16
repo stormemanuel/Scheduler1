@@ -1,0 +1,9 @@
+export const OVERTIME_CHANGE='els_overtime_change';
+export type PremiumPay={baseAmount:number;otHours:number;otPay:number;dtHours:number;dtPay:number};
+export type OvertimeChange=PremiumPay & {kind:'overtime';state:'pending'|'completed'|'failed';assignmentId:string;crewId:string;date:string;name:string;area:string;po:string;originalStart:string;originalEnd:string;newEnd:string;hours:number;premium:'ot'|'dt';fullDayRate:number;at:string;by:string;note:string};
+export function readOvertimeChange(note:{note_code?:string;custom_note?:string|null}):OvertimeChange|null{
+ if(note.note_code!==OVERTIME_CHANGE)return null;try{const v=JSON.parse(note.custom_note||'');if(v.kind==='overtime'&&['pending','completed','failed'].includes(v.state)&&['ot','dt'].includes(v.premium)&&['assignmentId','crewId','date','name','area','po','originalStart','originalEnd','newEnd','at','by','note'].every(k=>typeof v[k]==='string')&&['baseAmount','otHours','otPay','dtHours','dtPay','hours','fullDayRate'].every(k=>Number.isFinite(v[k])&&v[k]>=0)&&v.hours>0&&v.fullDayRate>0)return v;}catch{}return null;
+}
+export function overtimeChangeMap(notes:unknown[]){const map=new Map<string,OvertimeChange>();for(const note of (notes.filter(n=>n&&typeof n==='object') as Array<{note_code?:string;custom_note?:string|null;created_at?:string}>).sort((a,b)=>String(a.created_at||'').localeCompare(String(b.created_at||'')))){const v=readOvertimeChange(note);if(v&&v.state!=='failed')map.set(v.assignmentId,v);}return map;}
+export function overtimeMatches(change:OvertimeChange|undefined,start:string,end:string){return Boolean(change&&change.originalStart.slice(0,5)===start.slice(0,5)&&change.newEnd.slice(0,5)===end.slice(0,5));}
+export function addShiftHours(end:string,hours:number){const [h,m]=end.split(':').map(Number),minutes=Math.round(hours*60);return `${String(Math.floor((h*60+m+minutes)%1440/60)).padStart(2,'0')}:${String((m+minutes)%60).padStart(2,'0')}`;}
