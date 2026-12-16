@@ -11630,14 +11630,20 @@ function EventsClientInner({
   }
 
   async function deleteShow(id: string) {
-    if (!confirm("Delete this show, its labor days, and its sub-calls?")) return;
-    await request(`/api/shows/${id}`, "DELETE");
+    if (!canManageEventAccess || editorMode !== "show" || editingShowId !== id || saving) return;
+    const event = shows.find(show => show.id === id);
+    if (!event || !confirm(`Are you sure you want to permanently delete "${event.name}" and its labor days, sub-calls, and crew assignments? This cannot be undone.`)) return;
+    try { await request(`/api/shows/${id}`, "DELETE"); } catch { return; }
     const nextDayIds = laborDays.filter((day) => day.show_id === id).map((day) => day.id);
     const nextCallIds = subCalls.filter((call) => nextDayIds.includes(call.labor_day_id)).map((call) => call.id);
     setAssignments((current) => current.filter((assignment) => !nextCallIds.includes(assignment.sub_call_id)));
     setSubCalls((current) => current.filter((call) => !nextDayIds.includes(call.labor_day_id)));
     setLaborDays((current) => current.filter((day) => day.show_id !== id));
     setShows((current) => current.filter((show) => show.id !== id));
+    setEditingShowId(null);
+    setShowForm(emptyShow);
+    setEditorMode(null);
+    setViewMode("overview");
     if (selectedShowId === id) {
       setSelectedShowId(null);
       setExpandedDayIds([]);
@@ -15085,6 +15091,7 @@ function EventsClientInner({
             <div className="toolbar">
               <button type="button" className="primary" disabled={saving} onClick={saveShow}>{saving ? "Saving..." : editingShowId ? "Save Event" : "Add Event"}</button>
               <button type="button" className="ghost" onClick={() => { setEditingShowId(null); setShowForm(emptyShow); setEditorMode(null); setViewMode("overview"); }}>Cancel</button>
+              {editingShowId && canManageEventAccess ? <button type="button" className="ghost danger" disabled={saving} onClick={() => void deleteShow(editingShowId)}>Delete Event</button> : null}
             </div>
           </div>
         ) : null}
@@ -16886,7 +16893,6 @@ function EventsClientInner({
                   )}
                   {canEditSelectedEventDetails ? <button type="button" className="ghost" onClick={() => startEditEvent(selectedShow)}>Edit Event</button> : null}
                   {canEditSelectedEventDetails ? <button type="button" className="ghost" onClick={startAddDay}>Add Labor Day</button> : null}
-                  {canManageEventAccess ? <button type="button" className="ghost danger" onClick={() => deleteShow(selectedShow.id)}>Delete Event</button> : null}
                 </div>
               </div>
 
