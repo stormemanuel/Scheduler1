@@ -93,7 +93,7 @@ type PurchaseOrderDayDraft = {
 
 function purchaseOrderDraftFor(row: PayrollCrewShowRow): PurchaseOrderDraft {
   const po = row.purchaseOrder;
-  const hasApprovedPremium=row.calls.some(call=>Boolean(call.premiumPay));
+  const hasApprovedPremium=row.calls.some(call=>Boolean(call.premiumPay||call.hourlyOut));
   const hasPaidCancellation=row.calls.some(call=>/canceled within 24 hours/i.test(call.payLabel||''));
   const adjustments = po?.adjustments;
   const savedDaysByDate = new Map((po?.days ?? []).map((day) => [day.laborDate, day]));
@@ -105,7 +105,7 @@ function purchaseOrderDraftFor(row: PayrollCrewShowRow): PurchaseOrderDraft {
   }
   const days: PurchaseOrderDayDraft[] = [...callsByDate.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([laborDate, calls]) => {
     const saved = savedDaysByDate.get(laborDate);
-    const approvedPremium=calls.some(call=>Boolean(call.premiumPay));
+    const approvedPremium=calls.some(call=>Boolean(call.premiumPay||call.hourlyOut));
     const paidCancellation=calls.some(call=>/canceled within 24 hours/i.test(call.payLabel||''));
     const cancellationOnly=calls.every(call=>/canceled within 24 hours/i.test(call.payLabel||''));
     const description = [...new Set(calls.map((call) => [call.payLabel, call.roleName, call.area].filter(Boolean).join(" — ")).filter(Boolean))].join("; ");
@@ -122,6 +122,8 @@ function purchaseOrderDraftFor(row: PayrollCrewShowRow): PurchaseOrderDraft {
         doubleTimeHours:totals.doubleTimeHours+doubleTimeHours,doubleTimePay:totals.doubleTimePay+doubleTimePay,
       };
     }, { base: 0, overtimeHours: 0, overtimePay: 0, doubleTimeHours:0, doubleTimePay:0 });
+    const allHourly=calls.every(call=>call.hourlyOut&&!call.premiumPay)&&calls.every(call=>Number(call.fullDayRate)===Number(calls[0].fullDayRate));
+    const hourlyHours=calls.reduce((sum,call)=>sum+Math.min(10,Number(call.durationHours||0)),0),hourlyRate=Number(calls[0]?.fullDayRate||0)/10;
     const calculatedDefaultAmount = Math.round(defaults.base * 100) / 100;
     const calculatedOvertimeRate = defaults.overtimeHours > 0 ? Math.round(defaults.overtimePay / defaults.overtimeHours * 100) / 100 : 0;
     return {
@@ -136,9 +138,9 @@ function purchaseOrderDraftFor(row: PayrollCrewShowRow): PurchaseOrderDraft {
       // rate saved in Events is already reflected in call.amount. Do not carry
       // a stale/manual PO base rate forward into a new revision.
       defaultAmount: !paidCancellation && !approvedPremium && saved?.payMode === "hourly" ? currencyText(saved.defaultAmount) : currencyText(calculatedDefaultAmount),
-      payMode: !paidCancellation && !approvedPremium && saved?.payMode === "hourly" ? "hourly" : "day",
-      regularHours: paidCancellation||approvedPremium?"":String(saved?.regularHours ?? ""),
-      regularRate: !paidCancellation&&!approvedPremium&&saved?.regularRate ? currencyText(saved.regularRate) : "",
+      payMode: allHourly?"hourly":!paidCancellation && !approvedPremium && saved?.payMode === "hourly" ? "hourly" : "day",
+      regularHours: allHourly?String(hourlyHours):paidCancellation||approvedPremium?"":String(saved?.regularHours ?? ""),
+      regularRate: allHourly?currencyText(hourlyRate):!paidCancellation&&!approvedPremium&&saved?.regularRate ? currencyText(saved.regularRate) : "",
       scheduledHours: String(calls.reduce((sum, call) => sum + Math.max(0, Number(call.durationHours || 0)), 0)),
       scheduledTime: calls.map((call) => `${call.startTime || "?"}–${call.endTime || "?"}`).join("; "),
       overtimeHours: cancellationOnly?"":saved&&!approvedPremium ? (saved.overtimeHours ? String(saved.overtimeHours) : "") : defaults.overtimeHours ? String(Math.round(defaults.overtimeHours * 100) / 100) : "",

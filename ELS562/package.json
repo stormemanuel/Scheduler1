@@ -63,7 +63,9 @@
     "test:paid-cancellation": "node tests/paid-cancellation.cjs",
     "test:paid-cancellation-browser": "node tests/paid-cancellation-browser.cjs",
     "test:overtime": "node tests/overtime-changes.cjs",
-    "test:overtime-browser": "node tests/overtime-changes-browser.cjs"
+    "test:overtime-browser": "node tests/overtime-changes-browser.cjs",
+    "test:hourly-out": "node tests/hourly-out-changes.cjs",
+    "test:hourly-out-browser": "node tests/hourly-out-browser.cjs"
   },
   "dependencies": {
     "@supabase/ssr": "0.5.2",

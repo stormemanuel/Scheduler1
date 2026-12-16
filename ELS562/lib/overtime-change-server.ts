@@ -1,3 +1,4 @@
+import {HOURLY_OUT_CHANGE,hourlyOutChangeMap} from './hourly-out-changes';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {estimateAssignmentPay} from './payroll-calculations';
 import {findCrewAssignmentConflict,invalidateShowScheduleStatus} from './supabase-server';
@@ -23,8 +24,8 @@ export async function saveOvertimeChange(admin:SupabaseClient,id:string,actor:{i
  const overrides=await admin.from('assignment_notes').select('custom_note').eq('assignment_id',id).eq('note_code','assignment_rate_override').order('created_at',{ascending:false}).limit(1);if(overrides.error)throw Error(overrides.error.message);
  const override=overrides.data?.length?Number(String(overrides.data[0].custom_note).replace(/[^0-9.]/g,'')):undefined;
  const estimate=estimateAssignmentPay({call:{...call,start_time:start,end_time:end,day_type:row.day_type||call.day_type},crew:{...crew.data,positions:positions.data||[]},masterRates:rates.data||[],rateCity:show.data.rate_city||'Default',fullDayRateOverride:override});
- const previous=await admin.from('assignment_notes').select('*').eq('show_id',day.show_id).eq('note_code',OVERTIME_CHANGE).order('created_at',{ascending:true});if(previous.error)throw Error(previous.error.message);
- const prior=overtimeChangeMap(previous.data||[]).get(id),matched=overtimeMatches(prior,start,end)?prior:undefined;
+ const previous=await admin.from('assignment_notes').select('*').eq('show_id',day.show_id).in('note_code',[OVERTIME_CHANGE,HOURLY_OUT_CHANGE]).order('created_at',{ascending:true});if(previous.error)throw Error(previous.error.message);
+ const prior=overtimeChangeMap(previous.data||[]).get(id),hourlyChange=hourlyOutChangeMap(previous.data||[]).get(id),matched=overtimeMatches(prior,start,end)&&(!hourlyChange||Boolean(prior&&prior.at>hourlyChange.at))?prior:undefined;
  const hourly=Number(estimate.fullDayRate)/10;if(!Number.isFinite(hourly)||hourly<=0)throw Error('Set a valid agreed pay rate before adding overtime.');
  const round=(n:number)=>Math.round(n*100)/100;
  const baselineOt=oldHours>10?oldHours-10:0;

@@ -1,3 +1,4 @@
+import {HOURLY_OUT_CHANGE,hourlyOutChangeMap,hourlyOutMatches,type HourlyOutChange} from './hourly-out-changes';
 import {OVERTIME_CHANGE,overtimeChangeMap,overtimeMatches,type OvertimeChange} from './overtime-changes';
 import { PAID_CANCELLATION_CODE, PAID_CANCELLATION_LABEL, paidCancellationMap, isPaidCancellation, type PaidCancellation } from "./paid-cancellation";
 import { readPayrollFinancials } from "@/lib/payroll-financials";
@@ -327,6 +328,7 @@ export function buildPayrollRows(options: {
   assignmentRateOverrides?: Map<string, number>;
   paidCancellations?: Map<string,PaidCancellation>;
   overtimeChanges?: Map<string,OvertimeChange>;
+  hourlyOutChanges?: Map<string,HourlyOutChange>;
 }) {
   const { shows, laborDays, subCalls, assignments, crewRecords, masterRates, payrollStatuses } = options;
   const clientRates = options.clientRates ?? [];
@@ -423,8 +425,10 @@ export function buildPayrollRows(options: {
         };
       }
       if(paidCancellation&&cancellationRecord)estimate={...estimate,amount:cancellationRecord.amount,durationHours:0,payLabel:`${PAID_CANCELLATION_LABEL} (${cancellationRecord.payBasis})`,rateSource:'Recorded agreed cancellation pay',fullDayRate:cancellationRecord.fullDayRate};
+      const hourlyChange=options.hourlyOutChanges?.get(assignmentId);
+      const hourlyOut=!paidCancellation&&hourlyOutMatches(hourlyChange,cleanCall.start_time,cleanCall.end_time,cleanCall.day_type||'');
       const overtime=options.overtimeChanges?.get(assignmentId);
-      const premiumPay=!paidCancellation&&overtimeMatches(overtime,cleanCall.start_time,cleanCall.end_time)?overtime:undefined;
+      const premiumPay=!paidCancellation&&(!hourlyOut||Boolean(overtime&&hourlyChange&&overtime.at>hourlyChange.at))&&overtimeMatches(overtime,cleanCall.start_time,cleanCall.end_time)?overtime:undefined;
       if(premiumPay)estimate={...estimate,amount:Math.round((premiumPay.baseAmount+premiumPay.otPay+premiumPay.dtPay)*100)/100,payLabel:`Approved extra time · ${premiumPay.otHours}h OT · ${premiumPay.dtHours}h DT`,rateSource:'Approved OT / DT in Changes',fullDayRate:premiumPay.fullDayRate};
       const key = `${show.id}:${crewId}`;
       const scheduling = readPayrollSchedule(status?.notes, status?.scheduled_for ?? null);
@@ -497,6 +501,7 @@ export function buildPayrollRows(options: {
         startTime: cleanCall.start_time,
         endTime: cleanCall.end_time,
         status: safeText(assignment.status, "confirmed"),
+        hourlyOut,
         premiumPay: premiumPay?{baseAmount:premiumPay.baseAmount,otHours:premiumPay.otHours,otPay:premiumPay.otPay,dtHours:premiumPay.dtHours,dtPay:premiumPay.dtPay}:undefined,
         amount: estimate.amount,
         durationHours: estimate.durationHours,
@@ -1195,7 +1200,7 @@ export async function getPayrollSummaryData(requestedYear?: number, options: { s
       "show_id",
       showIds,
     );
-    if(assignmentRateNotesRes.error)throw new Error('Could not verify OT / DT and paid cancellation records. Reload payroll before creating purchase orders.');
+    if(assignmentRateNotesRes.error)throw new Error('Could not verify shift change and paid cancellation records. Reload payroll before creating purchase orders.');
     timer.mark("summary labor graph");
 
     const payrollMissing = Boolean(payrollRes.error && safeText(payrollRes.error.message).includes('relation "show_payroll" does not exist'));
@@ -1283,6 +1288,7 @@ export async function getPayrollSummaryData(requestedYear?: number, options: { s
       assignmentRateOverrides: assignmentRateNotesRes.error ? new Map<string, number>() : assignmentRateOverrideMap(assignmentRateNotesRes.data ?? []),
       paidCancellations:paidCancellationMap(assignmentRateNotesRes.data||[]),
       overtimeChanges:overtimeChangeMap(assignmentRateNotesRes.data||[]),
+      hourlyOutChanges:hourlyOutChangeMap(assignmentRateNotesRes.data||[]),
     });
     timer.mark("summary calculation");
 
@@ -1587,10 +1593,10 @@ export async function getPayrollPageData(requestedYear?: number, options: { summ
     const expenseItemsRes = emptyResult;
     const crewIds = [...new Set(assignmentRows.map((row) => safeText(row.crew_id)).filter(Boolean))];
     const assignmentRateNotesRes = showIds.length
-      ? await readClient.from("assignment_notes").select("assignment_id, note_code, custom_note, created_at").in("show_id", showIds).in("note_code", ["assignment_rate_override",PAID_CANCELLATION_CODE,OVERTIME_CHANGE]).order("created_at", { ascending: false }).limit(20000)
+      ? await readClient.from("assignment_notes").select("assignment_id, note_code, custom_note, created_at").in("show_id", showIds).in("note_code", ["assignment_rate_override",PAID_CANCELLATION_CODE,OVERTIME_CHANGE,HOURLY_OUT_CHANGE]).order("created_at", { ascending: false }).limit(20000)
       : emptyResult;
 
-    if(assignmentRateNotesRes.error)throw new Error('Could not verify OT / DT and paid cancellation records. Reload payroll before creating purchase orders.');
+    if(assignmentRateNotesRes.error)throw new Error('Could not verify shift change and paid cancellation records. Reload payroll before creating purchase orders.');
     const crewColumns = options.summaryOnly
       ? "id, name, email, phone"
       : "id, name, email, phone, w9_status, tax_profile_status, w9_document_url, tax_profile_notes";
@@ -1785,6 +1791,7 @@ export async function getPayrollPageData(requestedYear?: number, options: { summ
       assignmentRateOverrides: assignmentRateNotesRes.error ? new Map<string, number>() : assignmentRateOverrideMap(assignmentRateNotesRes.data ?? []),
       paidCancellations:paidCancellationMap(assignmentRateNotesRes.data||[]),
       overtimeChanges:overtimeChangeMap(assignmentRateNotesRes.data||[]),
+      hourlyOutChanges:hourlyOutChangeMap(assignmentRateNotesRes.data||[]),
     });
     timer.mark("payroll calculation");
 
