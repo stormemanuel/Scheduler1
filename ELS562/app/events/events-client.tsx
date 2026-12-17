@@ -1,4 +1,5 @@
 "use client";
+import {EventMessageEditor} from "@/lib/ui/event-message-editor";
 
 import { PaidCancellationPanel } from "@/lib/ui/paid-cancellation-panel";
 import { paidCancellationMap,isPaidCancellation } from "@/lib/paid-cancellation";
@@ -8758,9 +8759,10 @@ function EventsClientInner({
     }
   }
 
-  async function queueEventInvoiceMessage() {
+  async function queueEventInvoiceMessage(customBody?: string) {
     if (!selectedShow) return;
-    if (!eventInvoiceMessageBody.trim()) {
+    const messageBody = typeof customBody === "string" ? customBody : eventInvoiceMessageBody;
+    if (!messageBody.trim()) {
       setMsg({ kind: "error", text: "Enter the event-wide invoice message first." });
       return;
     }
@@ -8769,17 +8771,19 @@ function EventsClientInner({
       return;
     }
     const manualSettings = { ...automationDraft, show_id: selectedShow.id, enabled: true, send_schedule: true };
-    const data = await request("/api/text-automation", "POST", {
-      action: "queue_custom_message",
-      show_id: selectedShow.id,
-      event_wide: true,
-      crew_ids: selectedInvoiceCrewIds,
-      send_now: true,
-      body: eventInvoiceMessageBody,
-      settings: manualSettings,
-    });
-    const queued = (data.queue || []) as TextMessageQueueRecord[];
-    mergeQueuedTexts(queued);
+    try {
+      const data = await request("/api/text-automation", "POST", {
+        action: "queue_custom_message",
+        show_id: selectedShow.id,
+        event_wide: true,
+        crew_ids: selectedInvoiceCrewIds,
+        send_now: true,
+        body: messageBody,
+        settings: manualSettings,
+      });
+      const queued = (data.queue || []) as TextMessageQueueRecord[];
+      mergeQueuedTexts(queued);
+    } catch { /* request() displays the error; keep the custom draft for retry. */ }
   }
 
   async function cancelQueuedTexts(queueId?: string) {
@@ -13535,9 +13539,9 @@ function EventsClientInner({
             <div className="card compact" style={{ boxShadow: "none", marginTop: 12 }}>
               <div className="row" style={{ alignItems: "flex-start" }}>
                 <div>
-                  <strong>Invoice request to selected techs</strong>
+                  <strong>Invoice request / custom message to scheduled techs</strong>
                   <div className="small muted">
-                    Choose the techs who should receive this invoice request. Each selected tech gets one text, even if assigned to multiple shifts.
+                    Replace the invoice request with any message you want. Select all techs to message everyone scheduled, or choose individual recipients. Each person gets one text, even if assigned to multiple shifts.
                   </div>
                 </div>
                 <span className="badge">{eventWideRecipientCount} recipient{eventWideRecipientCount === 1 ? "" : "s"}</span>
@@ -13556,14 +13560,7 @@ function EventsClientInner({
                 </div>
                 {!eventInvoiceRecipients.length ? <div className="small muted">No assigned techs with phone numbers are available for this event.</div> : null}
               </fieldset>
-              <label className="field" style={{ marginTop: 10 }}>
-                <span>Invoice message</span>
-                <textarea rows={5} value={eventInvoiceMessageBody} onChange={(event) => setEventInvoiceMessageBody(event.target.value)} />
-              </label>
-              <div className="toolbar">
-                <button type="button" className="primary" onClick={queueEventInvoiceMessage} disabled={saving || !selectedShow || !eventInvoiceMessageBody.trim() || !eventWideRecipientCount}>Queue invoice text to {selectedInvoiceCrewIds.length} selected tech{selectedInvoiceCrewIds.length === 1 ? "" : "s"}</button>
-                <button type="button" className="ghost" onClick={() => setEventInvoiceMessageBody(defaultEventInvoiceMessage)}>Reset default invoice message</button>
-              </div>
+              <EventMessageEditor key={selectedShow!.id} initialBody={eventInvoiceMessageBody} defaultBody={defaultEventInvoiceMessage} busy={saving} selectedCount={selectedInvoiceCrewIds.length} totalCount={eventInvoiceRecipients.length} onDraftChange={setEventInvoiceMessageBody} onQueue={queueEventInvoiceMessage}/>
               <div className="small muted" style={{ marginTop: 8 }}>
                 This queues the text due now for the next iPhone Shortcut run. Placeholders work here too: {"{first_name}"}, {"{crew_name}"}, {"{show_name}"}, {"{venue}"}, {"{schedule}"}, {"{coordinator_name}"}.
               </div>
