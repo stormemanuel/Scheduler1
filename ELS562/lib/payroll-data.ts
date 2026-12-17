@@ -1,6 +1,7 @@
-import {HOURLY_OUT_CHANGE,hourlyOutChangeMap,hourlyOutMatches,type HourlyOutChange} from './hourly-out-changes';
-import {OVERTIME_CHANGE,overtimeChangeMap,overtimeMatches,type OvertimeChange} from './overtime-changes';
-import { PAID_CANCELLATION_CODE, PAID_CANCELLATION_LABEL, paidCancellationMap, isPaidCancellation, type PaidCancellation } from "./paid-cancellation";
+import { savedAssignmentPay, canonicalPayrollRole, assignmentRateOverrideMap } from "./saved-assignment-pay";
+import {HOURLY_OUT_CHANGE,hourlyOutChangeMap,type HourlyOutChange} from './hourly-out-changes';
+import {OVERTIME_CHANGE,overtimeChangeMap,type OvertimeChange} from './overtime-changes';
+import { PAID_CANCELLATION_CODE, paidCancellationMap, isPaidCancellation, type PaidCancellation } from "./paid-cancellation";
 import { readPayrollFinancials } from "@/lib/payroll-financials";
 import { calculateCoordinatorPayments } from "@/lib/coordinator-payments";
 import { loadCoordinatorAgreements } from "@/lib/coordinator-agreements";
@@ -17,7 +18,6 @@ import type { ShowExpenseItemRecord, ShowFinancialRecord, StoredPayrollSnapshot 
 import { extractPayrollSnapshotFromNotes, mergePayrollSnapshotIntoNotes, stripPayrollSnapshotFromNotes } from "@/lib/financial-types";
 import {
   estimateCoordinatorCompensation,
-  estimateAssignmentPay,
   estimateAssignmentRevenue,
   normalizeCoordinatorCompensationSchedule,
   extractPurchaseOrderFromNotes,
@@ -39,18 +39,6 @@ function safeText(value: unknown, fallback = "") {
   return String(value).trim() || fallback;
 }
 
-function assignmentIsReplacementStandbyClosed(status: string | null | undefined) {
-  return safeText(status).toLowerCase() === "called_in_replacement_used";
-}
-
-function canonicalPayrollRole(value: unknown) {
-  const original = safeText(value);
-  const normalized = original.toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
-  if (/\bled\b/.test(normalized) && !/engineer/.test(normalized)) return /working/.test(normalized) ? "LED Stagehand (Working Crew Lead)" : "LED Stagehand";
-  if (/^lighting (?:assist|assistant)(?: working (?:crew )?lead)?$/.test(normalized)) return /working/.test(normalized) ? "Lighting Stagehand (Working Crew Lead)" : "Lighting Stagehand";
-  return original;
-}
-
 function isRetiredLedPayrollRole(value: unknown) {
   const normalized = safeText(value).toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
   return /\bled\b/.test(normalized) && !/engineer/.test(normalized) && normalized !== "led stagehand" && normalized !== "led stagehand working crew lead";
@@ -59,18 +47,6 @@ function isRetiredLedPayrollRole(value: unknown) {
 function isRetiredLightingStagehandRole(value: unknown) {
   const normalized = safeText(value).toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
   return normalized === "lighting assist" || normalized === "lighting assistant";
-}
-
-function assignmentRateOverrideMap(rows: unknown[]) {
-  const map = new Map<string, number>();
-  for (const row of rows) {
-    const typed = row as { assignment_id?: string | null; note_code?: string | null; custom_note?: string | null };
-    if (safeText(typed.note_code) !== "assignment_rate_override") continue;
-    const assignmentId = safeText(typed.assignment_id);
-    const rate = Number(String(typed.custom_note || "").replace(/[^0-9.]/g, ""));
-    if (assignmentId && !map.has(assignmentId) && Number.isFinite(rate) && rate > 0) map.set(assignmentId, rate);
-  }
-  return map;
 }
 
 function uniqueStrings(values: string[]) {
@@ -390,25 +366,13 @@ export function buildPayrollRows(options: {
       const crew = crewById.get(crewId);
       const status = statusByShowCrew.get(`${show.id}:${crewId}`) ?? null;
       const linkedMasterRate = safeText(call.master_rate_id) ? masterRateById.get(safeText(call.master_rate_id)) : null;
-      const cleanCall: SubCallRecord = {
-        id: safeText(call.id, subCallId),
-        labor_day_id: laborDayId,
-        area: safeText(call.area, "Imported Call"),
-        po_number: safeText(call.po_number) || null,
-        assigned_coordinator_user_id: safeText(call.assigned_coordinator_user_id) || null,
-        // Preserve the role actually saved on the sub-call. A stale linked
-        // master-rate row must not silently relabel custom work for Payroll.
-        role_name: canonicalPayrollRole(safeText(call.role_name) || safeText(linkedMasterRate?.role_name, "General AV")),
-        master_rate_id: (/\bled\b/.test(canonicalPayrollRole(call.role_name).toLowerCase()) && !/engineer/.test(canonicalPayrollRole(call.role_name).toLowerCase())) || /^lighting stagehand/i.test(canonicalPayrollRole(call.role_name)) ? null : safeText(call.master_rate_id) || null,
-        start_time: safeText(assignment.start_time) || safeText(call.start_time),
-        end_time: safeText(assignment.end_time) || safeText(call.end_time),
-        crew_needed: Number.isFinite(Number(call.crew_needed)) ? Number(call.crew_needed) : 1,
-        notes: safeText(call.notes),
-        day_type: safeText(assignment.day_type) || safeText(call.day_type) || null,
-        one_hour_walkaway: Boolean(call.one_hour_walkaway),
-      };
-      if(paidCancellation&&cancellationRecord)Object.assign(cleanCall,{area:cancellationRecord.area,role_name:cancellationRecord.role,start_time:cancellationRecord.start,end_time:cancellationRecord.end});
-      let estimate = estimateAssignmentPay({ call: cleanCall, crew, masterRates, rateCity: safeText(show.rate_city, "Default"), fullDayRateOverride: assignmentRateOverrides.get(assignmentId) });
+      const { cleanCall, estimate, hourlyOut, premiumPay } = savedAssignmentPay({
+        assignment, call, crew, masterRates, linkedMasterRate, cancellationRecord,
+        rateCity: safeText(show.rate_city, "Default"),
+        fullDayRateOverride: assignmentRateOverrides.get(assignmentId),
+        hourlyChange: options.hourlyOutChanges?.get(assignmentId),
+        overtime: options.overtimeChanges?.get(assignmentId),
+      });
       const revenueEstimate = estimateAssignmentRevenue({
         call: cleanCall,
         clientRates,
@@ -416,20 +380,6 @@ export function buildPayrollRows(options: {
         clientId: show.business_client_id,
         rateCity: safeText(show.rate_city, "Default"),
       });
-      if (assignmentIsReplacementStandbyClosed(assignment.status)) {
-        estimate = {
-          ...estimate,
-          amount: 0,
-          payLabel: "Called in — paid through replacement role",
-          rateSource: "Standby closed",
-        };
-      }
-      if(paidCancellation&&cancellationRecord)estimate={...estimate,amount:cancellationRecord.amount,durationHours:0,payLabel:`${PAID_CANCELLATION_LABEL} (${cancellationRecord.payBasis})`,rateSource:'Recorded agreed cancellation pay',fullDayRate:cancellationRecord.fullDayRate};
-      const hourlyChange=options.hourlyOutChanges?.get(assignmentId);
-      const hourlyOut=!paidCancellation&&hourlyOutMatches(hourlyChange,cleanCall.start_time,cleanCall.end_time,cleanCall.day_type||'');
-      const overtime=options.overtimeChanges?.get(assignmentId);
-      const premiumPay=!paidCancellation&&(!hourlyOut||Boolean(overtime&&hourlyChange&&overtime.at>hourlyChange.at))&&overtimeMatches(overtime,cleanCall.start_time,cleanCall.end_time)?overtime:undefined;
-      if(premiumPay)estimate={...estimate,amount:Math.round((premiumPay.baseAmount+premiumPay.otPay+premiumPay.dtPay)*100)/100,payLabel:`Approved extra time · ${premiumPay.otHours}h OT · ${premiumPay.dtHours}h DT`,rateSource:'Approved OT / DT in Changes',fullDayRate:premiumPay.fullDayRate};
       const key = `${show.id}:${crewId}`;
       const scheduling = readPayrollSchedule(status?.notes, status?.scheduled_for ?? null);
       const paymentStatus = scheduling.status ?? normalizePaymentStatus(status?.payment_status, Boolean(status?.paid), scheduling.date);

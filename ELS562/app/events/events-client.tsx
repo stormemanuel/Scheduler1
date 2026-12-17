@@ -2,6 +2,9 @@
 import {EventMessageEditor} from "@/lib/ui/event-message-editor";
 
 import { PaidCancellationPanel } from "@/lib/ui/paid-cancellation-panel";
+import { savedAssignmentPay, assignmentRateOverrideMap } from "@/lib/saved-assignment-pay";
+import { hourlyOutChangeMap } from "@/lib/hourly-out-changes";
+import { overtimeChangeMap } from "@/lib/overtime-changes";
 import { paidCancellationMap,isPaidCancellation } from "@/lib/paid-cancellation";
 import { HalfDayChangesPanel } from "@/lib/ui/half-day-changes-panel";
 import { isProtectedChangeNote } from "@/lib/half-day-changes";
@@ -4634,13 +4637,34 @@ function EventsClientInner({
     const rateCity = selectedShow.rate_city || "Default";
     const allCalls = visibleLaborDays.flatMap((day) => subCallsByDayId.get(day.id) || []);
 
-    return Math.round(allCalls.reduce((sum, call) => {
-      const rate = rateForCall(call, rateCity, liveMasterRates);
-      const assignedCount = assignmentCountByCallId.get(call.id) || 0;
-      const count = assignedCount > 0 ? assignedCount : Math.max(1, Number(call.crew_needed || 0));
-      return sum + rate * count;
-    }, 0) * 100) / 100;
-  }, [selectedShow, visibleLaborDays, subCallsByDayId, assignmentCountByCallId, liveMasterRates]);
+    const overtime = overtimeChangeMap(assignmentNotes);
+    const hourly = hourlyOutChangeMap(assignmentNotes);
+    const overrides = assignmentRateOverrideMap([...assignmentNotes].sort((a, b) =>
+      String(b.created_at || "").localeCompare(String(a.created_at || ""))));
+    const rates = new Map(liveMasterRates.map(rate => [rate.id, rate]));
+    let total = 0;
+    for (const call of allCalls) {
+      // Keep the staffing forecast only for calls with no filled places.
+      if (!assignmentCountByCallId.get(call.id)) {
+        total += rateForCall(call, rateCity, liveMasterRates) * Math.max(1, Number(call.crew_needed || 0));
+      }
+      for (const { assignment } of assignmentsByCallId.get(call.id) || []) {
+        const cancellationRecord = paidCancellationByAssignment.get(assignment.id);
+        if (!assignmentCountsAsFilled(assignment) && !isPaidCancellation(assignment.status, cancellationRecord)) continue;
+        total += savedAssignmentPay({
+          assignment, call, rateCity, cancellationRecord,
+          crew: crewById.get(assignment.crew_id),
+          masterRates: liveMasterRates,
+          linkedMasterRate: rates.get(call.master_rate_id || ""),
+          fullDayRateOverride: overrides.get(assignment.id),
+          hourlyChange: hourly.get(assignment.id),
+          overtime: overtime.get(assignment.id),
+        }).estimate.amount;
+      }
+    }
+    return Math.round(total * 100) / 100;
+  }, [selectedShow, visibleLaborDays, subCallsByDayId, assignmentCountByCallId, liveMasterRates,
+    assignmentNotes, assignmentsByCallId, paidCancellationByAssignment, crewById]);
 
   const activeCrewCall = subCalls.find((call) => call.id === crewPickerCallId) ?? null;
   const activeCrewDay = activeCrewCall

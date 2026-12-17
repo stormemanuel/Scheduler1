@@ -35,11 +35,9 @@ Latest commit `27f31a5`:
 
 **Ty's actual live PO has NOT been revised or resent by the assistant.** Last instructions to the user, after deployment: **Payroll → ASH → Ty → Refresh hours from Events → Save Purchase Order revision → Send selected PO**. Existing PO review tokens stay stable across revisions; downloaded old PDFs remain old files. Preserve the existing revision/review behavior.
 
-### Events estimated payout is still incomplete
+### Events estimated payout
 
-The user asked whether the **Estimated payout** at the top of Events includes all OT. We inspected it and answered **no**. This was a question, and no fix was implemented for that header.
-
-In `app/events/events-client.tsx`, the `estimate` memo still uses `rateForCall()` (standard half/full day rate) × assigned count (or needed count when unassigned). It does not use per-assignment OT/DT/hourly/cancellation calculations. Payroll uses the richer saved calculations. Do not claim this Events header has been fixed. If the user requests it, use the same financial rules as Payroll and retain the intended treatment of open positions.
+Events and Payroll share `lib/saved-assignment-pay.ts` for individual times, crew rates, overrides, hourly pay, approved OT/DT and paid cancellations. Calls with no filled places retain the standard rate forecast for requested crew, including replacement costs alongside recorded cancellation pay. Partially filled calls count assigned crew only. The header can therefore differ from Payroll. The Events memo is covered by `tests/overtime-changes.cjs`.
 
 ## Recent completed changes (all pushed to main)
 

@@ -16,6 +16,28 @@ const full=true,long=false,legacyStatus=false,removedStatus=false,noShowStatus=f
  await assert.rejects(()=>server.saveOvertimeChange(admin,'cancel',{id:'owner',name:'Storm'},body),/shift changed/);
  const dt=await server.saveOvertimeChange(admin,'cancel',{id:'owner',name:'Storm'},{...body,expected_end:'02:00',premium:'dt',hours:1});record=ot.readOvertimeChange(dt.notes[0]);assert.equal(dt.row.end_time,'03:00');assert.equal(record.dtHours,1);assert.equal(record.dtPay,100);assert.equal(record.otPay,150);assert.equal(record.baseAmount,500);
  const payroll=load('lib/payroll-data.ts'),options={shows:db.shows,laborDays:db.labor_days,subCalls:db.sub_calls,assignments:db.assignments,crewRecords:db.crew,masterRates:db.master_rates,payrollStatuses:[],overtimeChanges:ot.overtimeChangeMap(db.assignment_notes)},person=payroll.buildPayrollRows(options).find(r=>r.crewId==='original'),call=person.calls.find(r=>r.assignmentId==='cancel');assert.equal(call.amount,750);assert.equal(call.durationHours,13);assert.equal(call.premiumPay.dtPay,100);assert.equal(call.premiumPay.otPay,150);assert(call.payLabel.includes('DT'));
+ // Run the Events header with the same approved OT/DT ledger as Payroll.
+ const source = fs.readFileSync(root+'/app/events/events-client.tsx','utf8');
+ const memo = source.slice(source.indexOf('  const estimate = useMemo('), source.indexOf('  const activeCrewCall ='));
+ function header(assignments, cancellations = new Map()) {
+   const filled = assignments.filter(a => a.status === 'confirmed');
+   return vm.runInNewContext(memo+'\nestimate', {
+     ...load('lib/saved-assignment-pay.ts'), ...ot, ...load('lib/hourly-out-changes.ts'),
+     isPaidCancellation:h.isPaidCancellation, useMemo:fn=>fn(), selectedShow:db.shows[0],
+     visibleLaborDays:[db.labor_days[0]], subCallsByDayId:new Map([['day',[{...db.sub_calls[0],crew_needed:2}]]]),
+     liveMasterRates:db.master_rates, crewById:new Map(db.crew.map(c=>[c.id,c])),
+     assignmentNotes:db.assignment_notes, paidCancellationByAssignment:cancellations,
+     assignmentCountByCallId:new Map([['call',filled.length]]),
+     assignmentsByCallId:new Map([['call',assignments.map(assignment=>({assignment}))]]),
+     assignmentCountsAsFilled:a=>filled.includes(a), rateForCall:()=>500,
+   });
+ }
+ assert.equal(header([db.assignments[0]]),call.amount);
+ assert.equal(header([]),1000);
+ const canceledCrew = {...db.assignments[0],status:'cancelled'};
+ const payments = new Map([[canceledCrew.id,{amount:250}]]);
+ assert.equal(header([canceledCrew],payments),1250);
+ assert.equal(header([canceledCrew,{...canceledCrew,id:'new',crew_id:'replacement',status:'confirmed',end_time:null}],payments),750);
  // Render actual PO draft functions, including a revision of a stale hourly PO.
  const src=fs.readFileSync(root+'/app/payroll/payroll-client.tsx','utf8'),ast=ts.createSourceFile('p.tsx',src,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),names=new Set(['purchaseOrderDraftFor','currencyText','poDraftNumber','purchaseOrderDaysFromDraft']);const funcs=ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&names.has(n.name?.text)).map(n=>n.getText(ast)).join('\n'),context={};vm.runInNewContext(ts.transpileModule(funcs,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,context);
  for(const purchaseOrder of [null,{total:1000,days:[{laborDate:'2026-12-14',payMode:'hourly',regularHours:10,regularRate:99,defaultAmount:990,overtimeHours:3,overtimeRate:999,doubleTimeHours:4,doubleTimeRate:999}],adjustments:{}}]){const draft=context.purchaseOrderDraftFor({...person,calls:[call],purchaseOrder,overrideAmount:1000}),day=draft.days[0];assert.equal(Number(day.defaultAmount),500);assert.equal(Number(day.overtimeHours),2);assert.equal(Number(day.overtimeRate),75);assert.equal(Number(day.doubleTimeHours),1);assert.equal(Number(day.doubleTimeRate),100);assert.equal(day.payMode,'day');assert.equal(draft.otherAmount,'');assert.equal(Number(day.defaultAmount)+Number(day.overtimeHours)*Number(day.overtimeRate)+Number(day.doubleTimeHours)*Number(day.doubleTimeRate),750);
