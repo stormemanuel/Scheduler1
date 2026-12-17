@@ -830,18 +830,24 @@ function eventPayrollIsFullyPaid(event: PayrollEventSummary) {
   return coordinator.paymentStatus === "paid";
 }
 
+// Include both paid and outstanding allocations. A waived draw contributes zero.
+function profitAfterOwnerDraws(summary: { estimatedProfit: number; ownerDrawTotal?: number | null }) {
+  return Math.round((summary.estimatedProfit - (summary.ownerDrawTotal ?? 0)) * 100) / 100;
+}
+
 function plForEvents(events: PayrollEventSummary[]) {
   const totals = events.reduce((acc, event) => {
     acc.estimatedRevenue += event.estimatedRevenue;
     acc.contractLabor += (event.payableTotal + coordinatorCostForEvent(event) - (event.ownerDrawTotal || 0));
     acc.expenses += event.expenses;
     acc.estimatedProfit += event.estimatedProfit;
+    acc.ownerDrawTotal += event.ownerDrawTotal ?? 0;
     acc.consecratedHandsDonation += event.consecratedHandsDonation;
     acc.taxReserve += event.taxReserve;
     acc.combinedReserve += event.combinedReserve;
     acc.pureProfit += event.pureProfit;
     return acc;
-  }, { estimatedRevenue: 0, contractLabor: 0, expenses: 0, estimatedProfit: 0, consecratedHandsDonation: 0, taxReserve: 0, combinedReserve: 0, pureProfit: 0 });
+  }, { estimatedRevenue: 0, contractLabor: 0, expenses: 0, estimatedProfit: 0, ownerDrawTotal: 0, consecratedHandsDonation: 0, taxReserve: 0, combinedReserve: 0, pureProfit: 0 });
   return Object.fromEntries(Object.entries(totals).map(([key, value]) => [key, Math.round(Number(value) * 100) / 100])) as typeof totals;
 }
 
@@ -2213,8 +2219,8 @@ export default function PayrollClient({ initialRows, initialEventSummaries, avai
 
   function companyPLRows(includeReserves: boolean): Array<Array<string | number | null | undefined>> {
     const header = includeReserves
-      ? ["Show", "Client", "Venue", "Dates", "Estimated Revenue", "Contract Labor", "Expenses", "Net Profit", "Tax Reserve", "Tax Reserve Set Aside", "The Emanuel Initiative", "The Emanuel Initiative Done", "Tax + The Emanuel Initiative", "Pure Profit", "Financial Notes"]
-      : ["Show", "Client", "Venue", "Dates", "Estimated Revenue", "Contract Labor", "Expenses", "Net Profit", "Tax Reserve Set Aside", "The Emanuel Initiative Done", "Financial Notes"];
+      ? ["Show", "Client", "Venue", "Dates", "Estimated Revenue", "Contract Labor", "Expenses", "Net Profit", "Profit After Owner Draws", "Tax Reserve", "Tax Reserve Set Aside", "The Emanuel Initiative", "The Emanuel Initiative Done", "Tax + The Emanuel Initiative", "Pure Profit", "Financial Notes"]
+      : ["Show", "Client", "Venue", "Dates", "Estimated Revenue", "Contract Labor", "Expenses", "Net Profit", "Profit After Owner Draws", "Tax Reserve Set Aside", "The Emanuel Initiative Done", "Financial Notes"];
     const rows = summaryEvents.map((event) => includeReserves ? [
       event.showName,
       event.showClient,
@@ -2224,6 +2230,7 @@ export default function PayrollClient({ initialRows, initialEventSummaries, avai
       (event.payableTotal + coordinatorCostForEvent(event) - (event.ownerDrawTotal || 0)),
       event.expenses,
       event.estimatedProfit,
+      profitAfterOwnerDraws(event),
       event.taxReserve,
       event.taxReserveDone ? "YES" : "NO",
       event.consecratedHandsDonation,
@@ -2240,6 +2247,7 @@ export default function PayrollClient({ initialRows, initialEventSummaries, avai
       (event.payableTotal + coordinatorCostForEvent(event) - (event.ownerDrawTotal || 0)),
       event.expenses,
       event.estimatedProfit,
+      profitAfterOwnerDraws(event),
       event.taxReserveDone ? "YES" : "NO",
       event.consecratedHandsDone ? "YES" : "NO",
       ownerNotesText(event.financialNotes),
@@ -2256,6 +2264,7 @@ export default function PayrollClient({ initialRows, initialEventSummaries, avai
         ["Contract Labor", money(plTotals.contractLabor)],
         ["Expenses", money(plTotals.expenses)],
         ["Net Profit", money(plTotals.estimatedProfit)],
+        ["Profit After Owner Draws", money(profitAfterOwnerDraws(plTotals))],
         ["Tax Reserve", money(plTotals.taxReserve)],
         ["The Emanuel Initiative", money(plTotals.consecratedHandsDonation)],
         ["Pure Profit", money(plTotals.pureProfit)],
@@ -2264,6 +2273,7 @@ export default function PayrollClient({ initialRows, initialEventSummaries, avai
         ["Contract Labor", money(plTotals.contractLabor)],
         ["Expenses", money(plTotals.expenses)],
         ["Net Profit", money(plTotals.estimatedProfit)],
+        ["Profit After Owner Draws", money(profitAfterOwnerDraws(plTotals))],
       ],
       sections: [{
         heading: "Show summary",
@@ -2369,7 +2379,7 @@ export default function PayrollClient({ initialRows, initialEventSummaries, avai
     return {
       title: "Emanuel Labor Services Payroll Summary",
       subtitle: `${year} • ${viewLabel(reportView)}`,
-      meta: [["Estimated Revenue", money(plTotals.estimatedRevenue)], ["Contract Labor", money(plTotals.contractLabor)], ["Expenses", money(plTotals.expenses)], ["Net Profit", money(plTotals.estimatedProfit)]],
+      meta: [["Estimated Revenue", money(plTotals.estimatedRevenue)], ["Contract Labor", money(plTotals.contractLabor)], ["Expenses", money(plTotals.expenses)], ["Net Profit", money(plTotals.estimatedProfit)], ["Profit After Owner Draws", money(profitAfterOwnerDraws(plTotals))]],
       sections: [{ heading: "Contractor summary", columns: rows[0].map(String), rows: rows.slice(1) }],
     };
   }
@@ -2394,6 +2404,7 @@ export default function PayrollClient({ initialRows, initialEventSummaries, avai
         ["Contract Labor", money((event.payableTotal + coordinatorCostForEvent(event) - (event.ownerDrawTotal || 0)))],
         ["Expenses", money(event.expenses)],
         ["Net Profit", money(event.estimatedProfit)],
+        ["Profit After Owner Draws", money(profitAfterOwnerDraws(event))],
         ["Tax Reserve Set Aside", event.taxReserveDone ? "YES" : "NO"],
         ["The Emanuel Initiative Done", event.consecratedHandsDone ? "YES" : "NO"],
       ],
@@ -2405,21 +2416,21 @@ export default function PayrollClient({ initialRows, initialEventSummaries, avai
     downloadCsv(`ELS_${year}_${reportView}_company_PL.csv`, [
       ["View", viewLabel(reportView)],
       ["Year", year],
-      ["Estimated Revenue", "Contract Labor", "Expenses", "Net Profit"],
-      [plTotals.estimatedRevenue, plTotals.contractLabor, plTotals.expenses, plTotals.estimatedProfit],
+      ["Estimated Revenue", "Contract Labor", "Expenses", "Net Profit", "Profit After Owner Draws"],
+      [plTotals.estimatedRevenue, plTotals.contractLabor, plTotals.expenses, plTotals.estimatedProfit, profitAfterOwnerDraws(plTotals)],
       [],
-      ["Show", "Client", "Venue", "Dates", "Estimated Revenue", "Contract Labor", "Expenses", "Net Profit", "Tax Reserve Set Aside", "The Emanuel Initiative Done", "Financial Notes"],
-      ...summaryEvents.map((event) => [event.showName, event.showClient, event.showVenue, `${event.showStart} to ${event.showEnd}`, event.estimatedRevenue, (event.payableTotal + coordinatorCostForEvent(event) - (event.ownerDrawTotal || 0)), event.expenses, event.estimatedProfit, event.taxReserveDone ? "YES" : "NO", event.consecratedHandsDone ? "YES" : "NO", ownerNotesText(event.financialNotes)]),
+      ["Show", "Client", "Venue", "Dates", "Estimated Revenue", "Contract Labor", "Expenses", "Net Profit", "Profit After Owner Draws", "Tax Reserve Set Aside", "The Emanuel Initiative Done", "Financial Notes"],
+      ...summaryEvents.map((event) => [event.showName, event.showClient, event.showVenue, `${event.showStart} to ${event.showEnd}`, event.estimatedRevenue, (event.payableTotal + coordinatorCostForEvent(event) - (event.ownerDrawTotal || 0)), event.expenses, event.estimatedProfit, profitAfterOwnerDraws(event), event.taxReserveDone ? "YES" : "NO", event.consecratedHandsDone ? "YES" : "NO", ownerNotesText(event.financialNotes)]),
     ]);
   }
 
   function exportOwnerPLWithReservesCsv() {
     downloadCsv(`ELS_${year}_${reportView}_owner_PL_with_reserves.csv`, [
       ["View", viewLabel(reportView)],
-      ["Year", "Estimated Revenue", "Contract Labor", "Expenses", "Net Profit", "Tax Reserve", "The Emanuel Initiative", "Tax + The Emanuel Initiative", "Pure Profit"],
-      [year, plTotals.estimatedRevenue, plTotals.contractLabor, plTotals.expenses, plTotals.estimatedProfit, plTotals.taxReserve, plTotals.consecratedHandsDonation, plTotals.combinedReserve, plTotals.pureProfit],
+      ["Year", "Estimated Revenue", "Contract Labor", "Expenses", "Net Profit", "Profit After Owner Draws", "Tax Reserve", "The Emanuel Initiative", "Tax + The Emanuel Initiative", "Pure Profit"],
+      [year, plTotals.estimatedRevenue, plTotals.contractLabor, plTotals.expenses, plTotals.estimatedProfit, profitAfterOwnerDraws(plTotals), plTotals.taxReserve, plTotals.consecratedHandsDonation, plTotals.combinedReserve, plTotals.pureProfit],
       [],
-      ["Show", "Client", "Venue", "Dates", "Estimated Revenue", "Contract Labor", "Expenses", "Net Profit", "Tax Reserve", "Tax Reserve Set Aside", "The Emanuel Initiative", "The Emanuel Initiative Done", "Tax + The Emanuel Initiative", "Pure Profit", "Financial Notes"],
+      ["Show", "Client", "Venue", "Dates", "Estimated Revenue", "Contract Labor", "Expenses", "Net Profit", "Profit After Owner Draws", "Tax Reserve", "Tax Reserve Set Aside", "The Emanuel Initiative", "The Emanuel Initiative Done", "Tax + The Emanuel Initiative", "Pure Profit", "Financial Notes"],
       ...summaryEvents.map((event) => [
         event.showName,
         event.showClient,
@@ -2429,6 +2440,7 @@ export default function PayrollClient({ initialRows, initialEventSummaries, avai
         (event.payableTotal + coordinatorCostForEvent(event) - (event.ownerDrawTotal || 0)),
         event.expenses,
         event.estimatedProfit,
+        profitAfterOwnerDraws(event),
         event.taxReserve,
         event.taxReserveDone ? "YES" : "NO",
         event.consecratedHandsDonation,
@@ -2457,8 +2469,8 @@ export default function PayrollClient({ initialRows, initialEventSummaries, avai
       ["Company P&L", viewLabel(reportView)],
       ["Report purpose", "Internal payroll preparation and reconciliation — not an IRS filing file"],
       ["Year", year],
-      ["Estimated Revenue", "Contract Labor", "Expenses", "Net Profit"],
-      [plTotals.estimatedRevenue, plTotals.contractLabor, plTotals.expenses, plTotals.estimatedProfit],
+      ["Estimated Revenue", "Contract Labor", "Expenses", "Net Profit", "Profit After Owner Draws"],
+      [plTotals.estimatedRevenue, plTotals.contractLabor, plTotals.expenses, plTotals.estimatedProfit, profitAfterOwnerDraws(plTotals)],
       [],
       ["Tax Year", "Contractor", "Email", "Phone", "Paid Total", "Unpaid/Open", "1099-NEC Needed", "W-9 Status", "Tax Profile Status", "W-9 Readiness", "Paid Events", "Unpaid Events"],
       ...yearSummary.map((row) => [year, row.crewName, row.crewEmail, row.crewPhone, row.paidTotal, row.unpaidTotal, row.paidTotal >= reportingThreshold ? "YES" : "NO", taxStatusLabel(row.w9Status), taxStatusLabel(row.taxProfileStatus), w9PrepLabel(row, reportingThreshold), row.eventCountPaid, row.eventCountUnpaid]),
@@ -2467,8 +2479,8 @@ export default function PayrollClient({ initialRows, initialEventSummaries, avai
 
   function exportEventCsv(event: PayrollEventSummary) {
     downloadCsv(`${event.showName.replace(/[^a-z0-9]+/gi, "_")}_payroll.csv`, [
-      ["Show P&L", "Estimated Revenue", "Contract Labor", "Expenses", "Net Profit", "Tax Reserve", "Tax Reserve Set Aside", "The Emanuel Initiative", "The Emanuel Initiative Done"],
-      [event.showName, event.estimatedRevenue, (event.payableTotal + coordinatorCostForEvent(event) - (event.ownerDrawTotal || 0)), event.expenses, event.estimatedProfit, event.taxReserve, event.taxReserveDone ? "YES" : "NO", event.consecratedHandsDonation, event.consecratedHandsDone ? "YES" : "NO"],
+      ["Show P&L", "Estimated Revenue", "Contract Labor", "Expenses", "Net Profit", "Profit After Owner Draws", "Tax Reserve", "Tax Reserve Set Aside", "The Emanuel Initiative", "The Emanuel Initiative Done"],
+      [event.showName, event.estimatedRevenue, (event.payableTotal + coordinatorCostForEvent(event) - (event.ownerDrawTotal || 0)), event.expenses, event.estimatedProfit, profitAfterOwnerDraws(event), event.taxReserve, event.taxReserveDone ? "YES" : "NO", event.consecratedHandsDonation, event.consecratedHandsDone ? "YES" : "NO"],
       [],
       ["Show", "Crew", "Roles", "Estimated", "Override", "Payable", "Scheduled For", "Status", "Phone", "Email", "Notes"],
       ...event.rows.map((row) => [row.showName, row.crewName, row.roles.join(" / "), row.estimatedTotal, row.overrideAmount ?? "", payable(row), row.scheduledFor || "", paymentStatusLabel(paymentStatusFor(row)), row.crewPhone, row.crewEmail, row.notes]),
@@ -2865,6 +2877,11 @@ export default function PayrollClient({ initialRows, initialEventSummaries, avai
           <div className="card compact"><div className="muted small">Contract labor</div><strong>{summaryMoney(plTotals.contractLabor)}</strong><div className="muted small">Contractor payouts + non-owner coordinator pay</div></div>
           <div className="card compact"><div className="muted small">Expenses</div><strong>{summaryMoney(plTotals.expenses)}</strong></div>
           <div className="card compact"><div className="muted small">Net profit</div><strong>{summaryMoney(plTotals.estimatedProfit)}</strong></div>
+          <div className="card compact">
+            <div className="muted small">Profit After Owner Draws</div>
+            <strong>{summaryMoney(profitAfterOwnerDraws(plTotals))}</strong>
+            <div className="muted small">Net profit less paid and open owner draws</div>
+          </div>
         </div>
       </section>
 
@@ -2999,6 +3016,7 @@ export default function PayrollClient({ initialRows, initialEventSummaries, avai
                   <span className="badge">Labor {money((event.payableTotal + coordinatorCostForEvent(event) - (event.ownerDrawTotal || 0)))}</span>
                   <span className="badge">Expenses {money(event.expenses)}</span>
                   <span className="badge">Net profit {money(event.estimatedProfit)}</span>
+                  <span className="badge">Profit After Owner Draws {money(profitAfterOwnerDraws(event))}</span>
                   <span className={event.taxReserveDone ? "badge event-badge-current" : "badge"}>Taxes {event.taxReserveDone ? "set aside" : "open"}</span>
                   <span className={event.consecratedHandsDone ? "badge event-badge-current" : "badge"}>The Emanuel Initiative {event.consecratedHandsDone ? "done" : "open"}</span>
                 </div>
