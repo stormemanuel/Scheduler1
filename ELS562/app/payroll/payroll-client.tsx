@@ -224,6 +224,18 @@ function poDraftNumber(value: string) {
   return Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed * 100) / 100 : 0;
 }
 
+function purchaseOrderSourceKey(row: PayrollCrewShowRow) {
+  return JSON.stringify(row.calls.map(call=>({id:call.assignmentId,date:call.laborDate,start:call.startTime,end:call.endTime,amount:call.amount,rate:call.fullDayRate,label:call.payLabel,area:call.area,role:call.roleName,premium:call.premiumPay,hourly:call.hourlyOut})).sort((a,b)=>a.id.localeCompare(b.id)));
+}
+
+function purchaseOrderDraftFromEvents(row: PayrollCrewShowRow, edits?: PurchaseOrderDraft): PurchaseOrderDraft {
+  const fresh=purchaseOrderDraftFor(row);
+  if(!edits)return fresh;
+  // Preserve explicit fees/deductions and day notes, while Events supplies
+  // the current shifts, base pay and OT / DT rather than a cached old draft.
+  return {...edits,baseAmount:fresh.baseAmount,days:fresh.days.map(day=>({...day,note:edits.days.find(old=>old.laborDate===day.laborDate)?.note??day.note})),overtimeHours:fresh.overtimeHours,overtimeRate:fresh.overtimeRate,doubleTimeHours:fresh.doubleTimeHours,doubleTimeRate:fresh.doubleTimeRate};
+}
+
 function purchaseOrderAdjustmentsFromDraft(draft: PurchaseOrderDraft): PurchaseOrderAdjustments {
   return {
     overtimeHours: poDraftNumber(draft.overtimeHours), overtimeRate: poDraftNumber(draft.overtimeRate),
@@ -1252,6 +1264,11 @@ export default function PayrollClient({ initialRows, initialEventSummaries, avai
     if (!nextRows.length && !nextEvents.some((event) => event.showId === showId)) {
       throw new Error("No payroll details loaded for this show yet. Check that the event still exists, then try opening payroll details again.");
     }
+    setPurchaseOrderDrafts(current=>{
+      const next={...current};let changed=false;
+      for(const fresh of nextRows){const old=rows.find(row=>row.key===fresh.key);if(current[fresh.key]&&old&&purchaseOrderSourceKey(old)!==purchaseOrderSourceKey(fresh)){next[fresh.key]=purchaseOrderDraftFromEvents(fresh,current[fresh.key]);changed=true;}}
+      return changed?next:current;
+    });
     setRows((current) => [...current.filter((row) => row.showId !== showId), ...nextRows]);
     if (nextEvents.length) setEventSummaries((current) => [...current.filter((event) => event.showId !== showId), ...nextEvents]);
     setLoadedDetailShowIds((current) => new Set([...current, showId]));
@@ -1654,13 +1671,32 @@ export default function PayrollClient({ initialRows, initialEventSummaries, avai
     }
   }
 
-  async function savePurchaseOrder(row: PayrollCrewShowRow, quiet = false) {
-    const draft = currentPurchaseOrderDraft(row);
+  async function refreshPurchaseOrderFromEvents(row: PayrollCrewShowRow, force = true) {
+    setSavingPurchaseOrderKey(row.key);setMessage("");
+    try {
+      const pending=rowSaveQueues.current.get(row.key);
+      if(pending&&!await pending)throw new Error("Save the payroll terms/date successfully before refreshing the Purchase Order.");
+      const result=await fetchAndStorePayrollEventDetails(row.showId,row.showYear,{suppressMessage:true});
+      const fresh=result.nextRows.find(item=>item.key===row.key);
+      if(!fresh)throw new Error("This contractor is no longer in the current event payroll. Nothing was saved or sent.");
+      const draft=force||purchaseOrderSourceKey(row)!==purchaseOrderSourceKey(fresh)?purchaseOrderDraftFromEvents(fresh,purchaseOrderDrafts[row.key]):currentPurchaseOrderDraft(fresh);
+      setPurchaseOrderDrafts(current=>({...current,[row.key]:draft}));
+      setMessage(`Loaded current Events hours, OT / DT and rates for ${row.crewName}. Review and save the PO revision, then send it to the contractor.`);
+      return {row:fresh,draft};
+    } catch(error){setMessage(error instanceof Error?error.message:"Could not refresh from Events.");return null;}
+    finally{setSavingPurchaseOrderKey(null);}
+  }
+
+  async function savePurchaseOrder(row: PayrollCrewShowRow, quiet = false, latestSource?: PayrollCrewShowRow) {
     setSavingPurchaseOrderKey(row.key);
     if (!quiet) setMessage("");
     try {
       const pending = rowSaveQueues.current.get(row.key);
       if (pending && !await pending) throw new Error("Save the payroll terms/date successfully before preparing the Purchase Order.");
+      const fresh=latestSource??(await fetchAndStorePayrollEventDetails(row.showId,row.showYear,{suppressMessage:true})).nextRows.find(item=>item.key===row.key);
+      if(!fresh)throw new Error("This contractor is no longer in the current event payroll. Nothing was saved or sent.");
+      const draft=purchaseOrderSourceKey(row)!==purchaseOrderSourceKey(fresh)?purchaseOrderDraftFromEvents(fresh,purchaseOrderDrafts[row.key]):currentPurchaseOrderDraft(fresh);
+      setPurchaseOrderDrafts(current=>({...current,[row.key]:draft}));
       if (isOwnerDrawPayee(row.crewName)) throw new Error("Storm Leigh is paid as an owner draw, not a contractor Purchase Order.");
       if (poDraftNumber(draft.negativeAmount) > 0 && !draft.negativeDescription.trim()) {
         throw new Error("Enter a reason for the negative adjustment.");
@@ -1672,7 +1708,7 @@ export default function PayrollClient({ initialRows, initialEventSummaries, avai
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok || !result.ok) throw new Error(result.message || "Unable to save Purchase Order.");
-      const updated = { ...(savedRows.current.get(row.key) || row), purchaseOrder: result.purchase_order, overrideAmount: result.row?.payout_override ?? result.purchase_order?.total ?? row.overrideAmount };
+      const updated = { ...fresh, purchaseOrder: result.purchase_order, overrideAmount: result.row?.payout_override ?? result.purchase_order?.total ?? row.overrideAmount };
       savedRows.current.set(row.key, updated);
       setRows((current) => current.map((item) => item.key === row.key ? { ...item, purchaseOrder: updated.purchaseOrder, overrideAmount: updated.overrideAmount } : item));
       if (!quiet) setMessage(result.message || `Purchase Order saved for ${row.crewName}.`);
@@ -1695,9 +1731,12 @@ export default function PayrollClient({ initialRows, initialEventSummaries, avai
     setSendingPurchaseOrderShowId(event.showId);
     setMessage(`Preparing ${targets.length} Purchase Order${targets.length === 1 ? "" : "s"}…`);
     try {
+      const latest=await fetchAndStorePayrollEventDetails(event.showId,event.rows[0]?.showYear??year,{suppressMessage:true});
+      const latestByKey=new Map(latest.nextRows.map(row=>[row.key,row]));
+      if(targets.some(row=>!latestByKey.has(row.key)))throw new Error("The event crew changed. Refresh and review the selected contractors before sending. Nothing was sent.");
       const savedVersions: Array<{ crew_id: string; revision: number; updated_at: string }> = [];
       for (const row of targets) {
-        const saved = await savePurchaseOrder(row, true);
+        const saved = await savePurchaseOrder(row, true, latestByKey.get(row.key));
         if (!saved || !Number.isInteger(saved.revision) || !saved.updatedAt) {
           throw new Error(`${row.crewName}: latest Purchase Order revision could not be saved and verified. Nothing was sent.`);
         }
@@ -3419,6 +3458,7 @@ export default function PayrollClient({ initialRows, initialEventSummaries, avai
                             <div className="card compact" style={{ marginTop: 10, minWidth: 360 }}>
                               {isOwnerDrawPayee(row.crewName) ? <div className="card compact"><strong>Owner draw</strong><p>{money(payable(row))} allocated to Storm Leigh. This payment is excluded from contractor labor and 1099 compensation.</p></div> : <div style={{ borderBottom: "1px solid var(--line)", paddingBottom: 14, marginBottom: 14 }}>
                                 <div className="row" style={{ alignItems: "center" }}><strong>Purchase Order pay</strong><span className="badge">Total {money(purchaseOrderDraftTotal(poDraft))}</span></div>
+                                {row.purchaseOrder&&Math.abs(purchaseOrderDraftTotal(poDraft)-Number(row.purchaseOrder.total))>=0.01?<p className="small" role="status" style={{padding:10,background:'#fff8df',border:'1px solid #d8b454',borderRadius:8}}>Saved PO: {money(row.purchaseOrder.total)}. Current draft: {money(purchaseOrderDraftTotal(poDraft))}. Save the revision and send it so the contractor receives the update.</p>:null}
                                 {row.purchaseOrder?.changeRequest ? <p className="error" style={{ margin: "8px 0" }}><strong>Contractor requested:</strong> {row.purchaseOrder.changeRequest}</p> : null}
                                 <div className="grid grid-2" style={{ marginTop: 10 }}>
                                   <div className="field"><span>Current status</span><strong>{purchaseOrderStatusLabel(row.purchaseOrder?.status)}</strong>{row.purchaseOrder ? <span className="small muted">{purchaseOrderDisplayNumber(row.purchaseOrder) || "Reference assigned when saved"}</span> : <span className="small muted">Reference assigned when saved</span>}{row.purchaseOrder?.approvalDueAt ? <span className="small muted">Due {new Date(row.purchaseOrder.approvalDueAt).toLocaleString()}</span> : null}</div>
@@ -3462,7 +3502,7 @@ export default function PayrollClient({ initialRows, initialEventSummaries, avai
                                   <label className="field">Negative adjustment reason<input value={poDraft.negativeDescription} onChange={(event) => updatePurchaseOrderDraft(row, { negativeDescription: event.target.value })} placeholder="Equipment damage, advance…" /></label>
                                   <label className="field">Negative adjustment amount<input inputMode="decimal" value={poDraft.negativeAmount} onChange={(event) => updatePurchaseOrderDraft(row, { negativeAmount: sanitizeCurrencyInput(event.target.value) })} placeholder="Amount to deduct" /></label>
                                 </div>
-                                <div className="toolbar" style={{ marginTop: 10 }}><button className="primary" type="button" disabled={savingPurchaseOrderKey === row.key} onClick={() => void savePurchaseOrder(row)}>{savingPurchaseOrderKey === row.key ? "Saving…" : row.purchaseOrder ? "Save Purchase Order revision" : "Save Purchase Order"}</button><button className="ghost" type="button" onClick={() => setPreviewPurchaseOrderKey((current) => current === row.key ? null : row.key)}>{previewPurchaseOrderKey === row.key ? "Close preview" : "Preview Purchase Order"}</button><span className="small muted">Late and negative adjustments reduce the total. Only non-zero categories appear to the contractor.</span></div>
+                                <div className="toolbar" style={{ marginTop: 10 }}><button className="primary" type="button" disabled={savingPurchaseOrderKey === row.key} onClick={() => void savePurchaseOrder(row)}>{savingPurchaseOrderKey === row.key ? "Saving…" : row.purchaseOrder ? "Save Purchase Order revision" : "Save Purchase Order"}</button><button className="ghost" type="button" disabled={savingPurchaseOrderKey === row.key} onClick={() => { if(previewPurchaseOrderKey===row.key)setPreviewPurchaseOrderKey(null);else void refreshPurchaseOrderFromEvents(row,false).then(result=>{if(result)setPreviewPurchaseOrderKey(row.key);}); }}>{previewPurchaseOrderKey === row.key ? "Close preview" : "Preview Purchase Order"}</button><button className="ghost" type="button" disabled={savingPurchaseOrderKey===row.key} onClick={()=>void refreshPurchaseOrderFromEvents(row)}>Refresh hours from Events</button><span className="small muted">Late and negative adjustments reduce the total. Only non-zero categories appear to the contractor.</span></div>
                                 {previewPurchaseOrderKey === row.key ? <div style={{ marginTop: 14, border: "2px solid #0f5f3d", borderRadius: 14, overflow: "hidden" }}>
                                   <div style={{ padding: "14px 16px", background: "#f5faf7", borderBottom: "1px solid var(--line)" }}><div className="small muted">Contractor preview</div><strong style={{ fontSize: 18 }}>Purchase Order — {row.showName}</strong><div style={{ color: "#0f5f3d", fontWeight: 900 }}>{purchaseOrderPreviewNumber(row, poDraft)}</div><div className="small muted">{row.crewName} · {[row.showClient, row.showVenue].filter(Boolean).join(" · ")}</div></div>
                                   {purchaseOrderPreviewLines(poDraft).map((line, index) => <div key={`${line.label}-${index}`} className="row" style={{ padding: "11px 14px", borderBottom: "1px solid var(--line)", background: line.amount < 0 ? "#fff4f2" : "white" }}><div><strong>{line.label}</strong>{line.detail ? <div className="small muted">{line.detail}</div> : null}</div><strong style={{ color: line.amount < 0 ? "#b42318" : undefined }}>{money(line.amount)}</strong></div>)}

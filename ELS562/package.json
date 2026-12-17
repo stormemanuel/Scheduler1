@@ -69,7 +69,8 @@
     "test:edit-overtime": "node tests/edit-overtime.cjs",
     "test:edit-overtime-browser": "node tests/edit-overtime-browser.cjs",
     "test:overtime-hours-browser": "node tests/overtime-hours-browser.cjs",
-    "test:invoice-message-browser": "node tests/invoice-message-browser.cjs"
+    "test:invoice-message-browser": "node tests/invoice-message-browser.cjs",
+    "test:po-events-refresh": "node tests/po-events-refresh.cjs"
   },
   "dependencies": {
     "@supabase/ssr": "0.5.2",
