@@ -28,11 +28,13 @@ export function advancePurchaseOrderReview(original: ContractorPurchaseOrder, no
 
 // Catch up elapsed reviews on Payroll reads even if a background run was missed.
 // This never sends mail, marks payroll paid, or assumes an unconfirmed delivery.
-export async function refreshOverduePurchaseOrders(admin: NonNullable<ReturnType<typeof import("@/lib/supabase-server").createSupabaseAdminClient>>) {
+export async function refreshOverduePurchaseOrders(admin: NonNullable<ReturnType<typeof import("@/lib/supabase-server").createSupabaseAdminClient>>, scope?: { showId: string; crewId: string }) {
   const { extractPurchaseOrderFromNotes, mergePurchaseOrderIntoNotes } = await import("@/lib/payroll-calculations");
   let refreshed = 0;
   for (let page = 0; page < 100; page++) {
-    const result = await admin.from("show_payroll").select("id, notes").ilike("notes", "%ELS_PURCHASE_ORDER_V1%").order("id").range(page * 100, page * 100 + 99);
+    const query = admin.from("show_payroll").select("id, notes");
+    if (scope) query.eq("show_id", scope.showId).eq("crew_id", scope.crewId);
+    const result = await query.ilike("notes", "%ELS_PURCHASE_ORDER_V1%").order("id").range(page * 100, page * 100 + 99);
     if (result.error) {
       if (result.error.code === "42P01") return refreshed;
       throw new Error(result.error.message);

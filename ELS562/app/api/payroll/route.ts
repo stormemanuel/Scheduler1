@@ -508,6 +508,13 @@ export async function GET(request: Request) {
   const mode = String(url.searchParams.get("mode") || "summary");
   const showId = String(url.searchParams.get("show_id") || "").trim();
   try {
+    if (mode === "po-source") {
+      const poCrewId = url.searchParams.get("crew_id")?.trim();
+      if (!showId || !poCrewId) return NextResponse.json({ message: "Event and contractor required." }, { status: 400 });
+      const data = await getPayrollPageData(fallbackYear, { showId, poCrewId });
+      if (data.error || data.setupMissing) throw new Error(data.error || "Payroll is unavailable.");
+      return NextResponse.json({ crewRows: data.crewRows }, { headers: { "Cache-Control": "no-store" } });
+    }
     const data = mode === "event"
       ? await getPayrollPageData(fallbackYear, { showId })
       : mode === "event-summary"

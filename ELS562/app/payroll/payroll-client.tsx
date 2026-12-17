@@ -1671,14 +1671,25 @@ export default function PayrollClient({ initialRows, initialEventSummaries, avai
     }
   }
 
+  async function fetchPurchaseOrderSource(row: PayrollCrewShowRow) {
+    const response = await fetchPayrollRequest(`/api/payroll?mode=po-source&year=${row.showYear}&show_id=${encodeURIComponent(row.showId)}&crew_id=${encodeURIComponent(row.crewId)}`);
+    const result = await readPayrollResponse<{ crewRows?: PayrollCrewShowRow[]; error?: string; message?: string }>(response);
+    if (!response.ok || result.error) throw new Error(result.error || result.message || "Could not verify current Events hours.");
+    const source = result.crewRows?.find(item => item.key === row.key);
+    if (!source) throw new Error("This contractor is no longer in the current event payroll. Nothing was saved or sent.");
+    // Preserve event-wide financials and coordinator settings from the full load.
+    return mergePayrollPaymentState({ ...row, calls: source.calls, estimatedTotal: source.estimatedTotal,
+      roles: source.roles, purchaseOrder: source.purchaseOrder, overrideAmount: source.overrideAmount,
+      crewName: source.crewName }, savedRows.current.get(row.key));
+  }
+
   async function refreshPurchaseOrderFromEvents(row: PayrollCrewShowRow, force = true) {
     setSavingPurchaseOrderKey(row.key);setMessage("");
     try {
       const pending=rowSaveQueues.current.get(row.key);
       if(pending&&!await pending)throw new Error("Save the payroll terms/date successfully before refreshing the Purchase Order.");
-      const result=await fetchAndStorePayrollEventDetails(row.showId,row.showYear,{suppressMessage:true});
-      const fresh=result.nextRows.find(item=>item.key===row.key);
-      if(!fresh)throw new Error("This contractor is no longer in the current event payroll. Nothing was saved or sent.");
+      const fresh = await fetchPurchaseOrderSource(row);
+      setRows(current => current.map(item => item.key === row.key ? fresh : item));
       const draft=force||purchaseOrderSourceKey(row)!==purchaseOrderSourceKey(fresh)?purchaseOrderDraftFromEvents(fresh,purchaseOrderDrafts[row.key]):currentPurchaseOrderDraft(fresh);
       setPurchaseOrderDrafts(current=>({...current,[row.key]:draft}));
       setMessage(`Loaded current Events hours, OT / DT and rates for ${row.crewName}. Review and save the PO revision, then send it to the contractor.`);
@@ -1693,8 +1704,7 @@ export default function PayrollClient({ initialRows, initialEventSummaries, avai
     try {
       const pending = rowSaveQueues.current.get(row.key);
       if (pending && !await pending) throw new Error("Save the payroll terms/date successfully before preparing the Purchase Order.");
-      const fresh=latestSource??(await fetchAndStorePayrollEventDetails(row.showId,row.showYear,{suppressMessage:true})).nextRows.find(item=>item.key===row.key);
-      if(!fresh)throw new Error("This contractor is no longer in the current event payroll. Nothing was saved or sent.");
+      const fresh = latestSource ?? await fetchPurchaseOrderSource(row);
       const draft=purchaseOrderSourceKey(row)!==purchaseOrderSourceKey(fresh)?purchaseOrderDraftFromEvents(fresh,purchaseOrderDrafts[row.key]):currentPurchaseOrderDraft(fresh);
       setPurchaseOrderDrafts(current=>({...current,[row.key]:draft}));
       if (isOwnerDrawPayee(row.crewName)) throw new Error("Storm Leigh is paid as an owner draw, not a contractor Purchase Order.");
@@ -1710,7 +1720,7 @@ export default function PayrollClient({ initialRows, initialEventSummaries, avai
       if (!response.ok || !result.ok) throw new Error(result.message || "Unable to save Purchase Order.");
       const updated = { ...fresh, purchaseOrder: result.purchase_order, overrideAmount: result.row?.payout_override ?? result.purchase_order?.total ?? row.overrideAmount };
       savedRows.current.set(row.key, updated);
-      setRows((current) => current.map((item) => item.key === row.key ? { ...item, purchaseOrder: updated.purchaseOrder, overrideAmount: updated.overrideAmount } : item));
+      setRows((current) => current.map((item) => item.key === row.key ? { ...item, calls: fresh.calls, roles: fresh.roles, estimatedTotal: fresh.estimatedTotal, purchaseOrder: updated.purchaseOrder, overrideAmount: updated.overrideAmount } : item));
       if (!quiet) setMessage(result.message || `Purchase Order saved for ${row.crewName}.`);
       return result.purchase_order;
     } catch (error) {

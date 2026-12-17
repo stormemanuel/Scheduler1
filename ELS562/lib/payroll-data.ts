@@ -1301,7 +1301,7 @@ export async function getPayrollSummaryData(requestedYear?: number, options: { s
   }
 }
 
-export async function getPayrollPageData(requestedYear?: number, options: { summaryOnly?: boolean; showId?: string } = {}): Promise<PayrollPageData> {
+export async function getPayrollPageData(requestedYear?: number, options: { summaryOnly?: boolean; showId?: string; poCrewId?: string } = {}): Promise<PayrollPageData> {
   const currentYear = new Date().getFullYear();
   const requested = Number(requestedYear);
   const requestedIsValid = Number.isFinite(requested) && requested > 1900 && requested < 3000;
@@ -1333,7 +1333,9 @@ export async function getPayrollPageData(requestedYear?: number, options: { summ
     }
 
     const admin = createSupabaseAdminClient();
-    if (admin) await refreshOverduePurchaseOrders(admin);
+    const poCrewId = options.poCrewId;
+    if (poCrewId && !options.showId) throw new Error("Select an event to refresh this PO.");
+    if (admin) await refreshOverduePurchaseOrders(admin, poCrewId ? { showId: options.showId!, crewId: poCrewId } : undefined);
     const coordinatorReadClient = admin ?? supabase;
     const financialReadClient = admin ?? supabase;
     const emptyResult = { data: [] as unknown[], error: null };
@@ -1407,9 +1409,13 @@ export async function getPayrollPageData(requestedYear?: number, options: { summ
       )
     `;
 
-    const graphPromise = showIds.length
-      ? readClient.from("labor_days").select(graphSelect).in("show_id", showIds).order("labor_date", { ascending: true }).limit(10000)
-      : Promise.resolve(emptyResult);
+    const graphQuery = showIds.length
+      ? readClient.from("labor_days").select(poCrewId ? graphSelect.replace("sub_calls (", "sub_calls!inner (").replace("assignments (", "assignments!inner (") : graphSelect).in("show_id", showIds).order("labor_date", { ascending: true }).limit(10000)
+      : null;
+    if (graphQuery && poCrewId) graphQuery.eq("sub_calls.assignments.crew_id", poCrewId);
+    const graphPromise = graphQuery ?? Promise.resolve(emptyResult);
+    const payrollQuery = readClient.from("show_payroll").select("id, show_id, crew_id, paid, payment_status, payout_override, notes, scheduled_for").in("show_id", showIds);
+    if (poCrewId) payrollQuery.eq("crew_id", poCrewId);
 
     let [graphInitialRes, ratesRes, clientRatesRes, clientRateOverridesRes, payrollRes, financialsRes, profilesRes, coordinatorPayrollRes, coordinatorCompensationRes] = await Promise.all([
       graphPromise,
@@ -1419,16 +1425,16 @@ export async function getPayrollPageData(requestedYear?: number, options: { summ
         ? readClient.from("client_rate_overrides").select("id, client_id, city_name, role_name, full_day, half_day, overtime_multiplier, doubletime_multiplier, created_at, updated_at").in("client_id", businessClientIds).limit(10000)
         : Promise.resolve(emptyResult),
       showIds.length
-        ? readClient.from("show_payroll").select("id, show_id, crew_id, paid, payment_status, payout_override, notes, scheduled_for").in("show_id", showIds).limit(10000)
+        ? payrollQuery.limit(10000)
         : Promise.resolve(emptyResult),
-      readPayrollFinancials(financialReadClient, showIds),
-      options.summaryOnly
+      poCrewId ? Promise.resolve(emptyResult) : readPayrollFinancials(financialReadClient, showIds),
+      options.summaryOnly || poCrewId
         ? Promise.resolve(emptyResult)
         : readClient.from("profiles").select("id, email, full_name").limit(1000),
       showIds.length
         ? coordinatorReadClient.from("coordinator_payroll").select("id, show_id, coordinator_user_id, paid, payment_status, payout_override, notes, scheduled_for").in("show_id", showIds).limit(10000)
         : Promise.resolve(emptyResult),
-      coordinatorReadClient.from("coordinator_compensation_settings").select("coordinator_user_id, full_day_rate_1_20, full_day_rate_21_35, full_day_rate_36_50, full_day_rate_51_plus, half_day_rate_1_49, half_day_rate_50_plus, notes").limit(1000),
+      poCrewId ? Promise.resolve(emptyResult) : coordinatorReadClient.from("coordinator_compensation_settings").select("coordinator_user_id, full_day_rate_1_20, full_day_rate_21_35, full_day_rate_36_50, full_day_rate_51_plus, half_day_rate_1_49, half_day_rate_50_plus, notes").limit(1000),
     ]);
     let coordinatorCompensationIdColumn: "coordinator_user_id" | "user_id" = "coordinator_user_id";
     let normalizedCoordinatorCompensationRes: {
@@ -1539,12 +1545,14 @@ export async function getPayrollPageData(requestedYear?: number, options: { summ
       assignmentsError = graphInitialRes.error;
     }
 
+    // The legacy flat-query fallback may contain the entire crew.
+    if (poCrewId) assignmentRows = assignmentRows.filter(row => row.crew_id === poCrewId);
     const cityPoolsRes = emptyResult;
     const expenseItemsRes = emptyResult;
     const crewIds = [...new Set(assignmentRows.map((row) => safeText(row.crew_id)).filter(Boolean))];
-    const assignmentRateNotesRes = showIds.length
-      ? await readClient.from("assignment_notes").select("assignment_id, note_code, custom_note, created_at").in("show_id", showIds).in("note_code", ["assignment_rate_override",PAID_CANCELLATION_CODE,OVERTIME_CHANGE,HOURLY_OUT_CHANGE]).order("created_at", { ascending: false }).limit(20000)
-      : emptyResult;
+    const notesQuery = readClient.from("assignment_notes").select("assignment_id, note_code, custom_note, created_at").in("show_id", showIds).in("note_code", ["assignment_rate_override",PAID_CANCELLATION_CODE,OVERTIME_CHANGE,HOURLY_OUT_CHANGE]);
+    if (poCrewId) notesQuery.eq("crew_member_id", poCrewId);
+    const assignmentRateNotesRes = showIds.length ? await notesQuery.order("created_at", { ascending: false }).limit(20000) : emptyResult;
 
     if(assignmentRateNotesRes.error)throw new Error('Could not verify shift change and paid cancellation records. Reload payroll before creating purchase orders.');
     const crewColumns = options.summaryOnly
@@ -1711,7 +1719,7 @@ export async function getPayrollPageData(requestedYear?: number, options: { summ
       return [safeText(typed.id), safeText(typed.full_name, safeText(typed.email, "Assigned coordinator"))] as const;
     }).filter(([id]) => Boolean(id)));
 
-    const coordinatorCompensationByUser = await loadCoordinatorAgreements(admin, normalizedCoordinatorCompensationRes.error ? [] : normalizedCoordinatorCompensationRes.data || []);
+    const coordinatorCompensationByUser = poCrewId ? undefined : await loadCoordinatorAgreements(admin, normalizedCoordinatorCompensationRes.error ? [] : normalizedCoordinatorCompensationRes.data || []);
 
     const allPayrollStatuses = payrollMissing ? [] : normalizePayrollStatusRows(payrollRes.data ?? []);
     const payrollStatuses = allPayrollStatuses.filter((row) => safeText(row.role_name) !== COORDINATOR_PAYROLL_FALLBACK_ROLE);
@@ -1745,6 +1753,12 @@ export async function getPayrollPageData(requestedYear?: number, options: { summ
     });
     timer.mark("payroll calculation");
 
+    // A single contractor must never become the source of a show snapshot.
+    if (poCrewId) return {
+      crewRows: crewRows.filter(row => row.crewId === poCrewId && row.showId === options.showId),
+      eventSummaries: [], availableYears, loadedYear, setupMissing: false,
+      error: payrollMissing ? "Cannot verify the saved Purchase Order." : null,
+    };
     const calculatedEventSummaries = buildEventSummaries(crewRows);
     // Upgrade existing paid-show summaries once after owner-draw classification
     // changes. Compare original notes to avoid replacing concurrent finance edits.
